@@ -79,14 +79,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var editEmailAccountId by mutableStateOf<String?>(null)
 
     init {
-        reloadAccounts()
-        initDefaultSounds()
-        loadHistory()
-        restoreTreeForTarget(SettingsStore.getImageModel(ctx).let { currentTargetKey() })
+        // v0.1.1: every startup step is guarded — a broken store / Keystore must never crash launch.
+        CrashGuard.mark("AppViewModel.init")
+        runCatching { reloadAccounts() }
+            .onFailure { CrashGuard.mark("reloadAccounts 异常: ${it.javaClass.simpleName}: ${it.message}") }
+        runCatching { initDefaultSounds() }
+            .onFailure { CrashGuard.mark("initDefaultSounds 异常: ${it.javaClass.simpleName}: ${it.message}") }
+        runCatching { loadHistory() }
+            .onFailure { CrashGuard.mark("loadHistory 异常: ${it.javaClass.simpleName}: ${it.message}") }
+        runCatching { restoreTreeForTarget(SettingsStore.getImageModel(ctx).let { currentTargetKey() }) }
+            .onFailure { CrashGuard.mark("restoreTree 异常: ${it.javaClass.simpleName}: ${it.message}") }
+        CrashGuard.mark("AppViewModel.init 完成")
     }
 
     fun reloadAccounts() {
-        val list = AccountStore.loadAccounts(ctx)
+        val list = runCatching { AccountStore.loadAccounts(ctx) }.getOrDefault(mutableListOf())
         accounts.clear()
         accounts.addAll(list)
         activeAccountId = AccountStore.activeAccountId(ctx)
@@ -782,7 +789,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Called from Activity.onResume: finish installation after the user returns from the permission screen. */
     fun onActivityResumed() {
-        reloadAccounts()
+        runCatching { reloadAccounts() }
+            .onFailure { CrashGuard.mark("onActivityResumed 异常: ${it.javaClass.simpleName}: ${it.message}") }
         val f = pendingInstallFile ?: return
         if (AppUpdater.canInstall(ctx)) {
             pendingInstallFile = null

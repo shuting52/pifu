@@ -32,7 +32,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -48,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,14 +78,99 @@ import shuting.top.pifu.ui.WorkshopTab
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        CrashGuard.install(applicationContext)
+        CrashGuard.mark("MainActivity.onCreate")
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
-        )
+        runCatching {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+                navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            )
+        }.onFailure {
+            CrashGuard.mark("enableEdgeToEdge 异常: ${it.javaClass.simpleName}: ${it.message}")
+        }
         setContent {
             PifuTheme {
-                AppRoot()
+                // 上次启动如果崩过：先展示纯文本报错安全页（不创建 ViewModel / 玻璃背景，避免崩溃循环）。
+                var crashLog by remember { mutableStateOf(CrashGuard.readPendingCrash(applicationContext)) }
+                val pending = crashLog
+                if (pending != null) {
+                    CrashReportScreen(log = pending, onDismiss = {
+                        CrashGuard.clearPendingCrash(applicationContext)
+                        crashLog = null
+                    })
+                } else {
+                    AppRoot()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CrashReportScreen(log: String, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    var copied by remember { mutableStateOf(false) }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF171033))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Text("上次启动遇到错误", color = P.Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "日志已经保存在本机。点「复制报错日志」发给我就行；也可以先忽略继续进入 App。",
+            color = P.InkDim, fontSize = 12.5.sp, lineHeight = 18.sp,
+        )
+        Spacer(Modifier.height(10.dp))
+        SelectionContainer(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x33000000), RoundedCornerShape(16.dp))
+                    .border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(16.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(12.dp),
+            ) {
+                Text(
+                    text = log,
+                    color = P.Ink,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(46.dp)
+                    .background(Color(0xFF6FA8FF), RoundedCornerShape(50))
+                    .clickable { copied = CrashGuard.copyToClipboard(ctx, log) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (copied) "已复制 ✓ 发给我即可" else "复制报错日志",
+                    color = Color(0xFF10203C),
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(46.dp)
+                    .background(Color(0x33FFFFFF), RoundedCornerShape(50))
+                    .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(50))
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("忽略继续", color = P.Ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -92,6 +181,7 @@ private fun AppRoot() {
     val vm: AppViewModel = viewModel()
     val ctx = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(Unit) { CrashGuard.mark("AppRoot 首帧已提交") }
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) vm.onActivityResumed()

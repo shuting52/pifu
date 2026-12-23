@@ -42,8 +42,8 @@ android {
         applicationId = "shuting.top.pifu"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
     }
 
     buildFeatures {
@@ -77,6 +77,12 @@ android {
         }
         release {
             isMinifyEnabled = false
+            // v0.1.1: keep rules are in place for a future R8-enabled build
+            // (security-crypto / Tink, OkHttp, org.json, Compose keep everything needed).
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")
             } else {

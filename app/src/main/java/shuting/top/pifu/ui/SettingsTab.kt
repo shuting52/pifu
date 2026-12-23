@@ -183,7 +183,7 @@ private fun ApiKeyCard(vm: AppViewModel) {
 private fun BackdropCard(vm: AppViewModel) {
     GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
         Text("外观", style = T.CardTitle)
-        Text("LiquidGlass 液态折射玻璃主题 · 背景可切换（API 31+ 使用真实 RenderEffect 背景模糊，低版本自动回退半透明玻璃）。", style = T.Caption)
+        Text("LiquidGlass 液态玻璃主题 · 背景可切换（玻璃卡片实时采样经软件磨砂模糊的极光 / 沙丘背景，所有安卓版本一致，不依赖 RenderEffect）。", style = T.Caption)
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             PillChip("极光渐层", selected = vm.backdrop == 0, onClick = { vm.chooseBackdrop(0) }, modifier = Modifier.weight(1f), tint = P.Aqua)

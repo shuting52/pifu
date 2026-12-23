@@ -1,21 +1,20 @@
 {
-  "versionCode": 1,
-  "versionName": "0.1.0",
+  "versionCode": 2,
+  "versionName": "0.1.1",
   "apkUrl": "https://github.com/shuting52/ime-skin-maker/releases/latest/download/ime-skin-maker.apk",
-  "sha256": "8dc8879ed6b9d92fd0479ad67d3a01ac2a10df57eb5abf3091508115552d3ca2",
+  "sha256": "dae288031a61f976d21284b9883b543673aa891d3913057532f193ceb49baac0",
   "publishedAt": "2026-12-24",
   "notes": {
     "added": [
-      "纯原生 Kotlin + Jetpack Compose LiquidGlass 液态玻璃主题（4 标签：工坊 / 音效 / 导出 / 设置）",
-      "真实 ZIP 底包解析：逐张列 PNG 像素尺寸、port/land/.til/.ini 配置与音效文件",
-      "Muse 账号网页登录 + 多账号池（真实邮箱标题、加密保存 Cookie、5 跳重定向诊断、额度用完自动唤醒）",
-      "内置 muse-image-2.0（Muse Image 2）账号会话生成 + 26键/9键预览确认/重新生成",
-      "1:1 写回底包：原尺寸重绘 PNG、保留透明通道与 default.css CRLF、更新 Info.txt、Windows ZIP 元数据",
-      "音效工作室：5 套设备端合成音效、按主题随机生成 4 音效、自定义 PCM WAV/AIFF 上传与试听",
-      "直接应用到百度/搜狗/vivo 输入法：下载目录 + 一次性 SAF 文件夹授权 + 导出历史",
-      "内置更新器：version.json 检查、进度下载、SHA-256 校验、同签名覆盖安装"
+      "CrashGuard 全局崩溃捕手：任何未捕获异常把完整堆栈 + 机型/系统/版本/阶段写进 crash_log.txt，下次启动弹出纯文本「上次启动遇到错误」安全页，可一键「复制报错日志」或「忽略继续」（新增 PifuApp Application，最先安装）"
     ],
-    "fixes": [],
+    "fixes": [
+      "修复启动闪退：移除 LiquidGlass 背景采样的 RenderNode / RenderEffect / GraphicsLayer 路径（在 vivo Android 13 上会触发原生渲染崩溃，且旧的 GraphicsLayer.record 写法从未真正把背景录进图层，模糊一直不生效）",
+      "LiquidGlass 磨砂玻璃背景改为纯软件：1/8 分辨率绘制 + 两次盒式模糊的缓存位图，玻璃卡片按位置采样，所有 Android 版本安全且真正有模糊",
+      "设置存储全面兜底：EncryptedSharedPreferences / Android Keystore / Tink 任何异常都自动回退到应用私有 SharedPreferences，绝不在启动时崩溃",
+      "AppViewModel 初始化、onResume 刷新、MainActivity.enableEdgeToEdge 全部 runCatching 兜底并记录阶段轨迹",
+      "补齐 proguard-rules.pro keep 规则（当前 release 仍未开启混淆，为将来启用 R8 预留）"
+    ],
     "improvements": []
   }
 }

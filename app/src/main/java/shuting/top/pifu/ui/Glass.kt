@@ -1,7 +1,5 @@
 package shuting.top.pifu.ui
 
-import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,7 +26,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,11 +34,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -48,216 +44,274 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
 import kotlin.math.cos
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
-class BackdropLayers(val sharp: GraphicsLayer, val blur: GraphicsLayer?)
+/**
+ * Pre-blurred copy of the LiquidGlass backdrop, kept as a tiny software bitmap
+ * (1/8 resolution) and upscaled by the GPU when a glass card samples it.
+ *
+ * v0.1.1: backdrop sampling no longer uses RenderNode / RenderEffect /
+ * GraphicsLayer at all. Those native paths crashed on some vivo Android 13
+ * devices, and the old `GraphicsLayer.record(...)` call with a captured outer
+ * DrawScope never actually captured the backdrop into the layer. A
+ * software-downscaled + box-blurred bitmap is cheap, deterministic and safe on
+ * every Android version (minSdk 26).
+ */
+class BackdropLayers(
+    val image: ImageBitmap,
+    val bitmapWidth: Int,
+    val bitmapHeight: Int,
+    val hostWidthPx: Int,
+    val hostHeightPx: Int,
+)
 
 val LocalBackdrop = staticCompositionLocalOf<BackdropLayers?> { null }
 val LocalToast = compositionLocalOf<String?> { null }
 
-@RequiresApi(31)
-private fun setBlur(layer: GraphicsLayer, radius: Float) {
-    layer.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
-}
+private const val BACKDROP_DOWNSCALE = 8
 
-/**
- * Draws the vivid backdrop once into a graphics layer (sharp) plus an optional
- * blurred copy (API 31+ RenderEffect). Every glass card re-samples the blurred
- * layer at its own window position inside its rounded clip → real backdrop blur
- * with a clean translucent fallback below API 31 (never crashes on Vivo).
- */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun BackdropHost(style: Int, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
-    val graphicsContext = LocalGraphicsContext.current
-    val sharp = remember(graphicsContext) { graphicsContext.createGraphicsLayer() }
-    val canBlur = Build.VERSION.SDK_INT >= 31
-    val blur = remember(graphicsContext, canBlur) {
-        if (canBlur) runCatching { graphicsContext.createGraphicsLayer() }.getOrNull() else null
-    }
-    DisposableEffect(graphicsContext, sharp, blur) {
-        onDispose {
-            runCatching { graphicsContext.releaseGraphicsLayer(sharp) }
-            blur?.let { runCatching { graphicsContext.releaseGraphicsLayer(it) } }
-        }
+    var hostSize by remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current
+    val backdrop = remember(style, hostSize, density) {
+        runCatching {
+            if (hostSize.width < 2 || hostSize.height < 2) null
+            else buildSoftBackdrop(style, hostSize, density)
+        }.getOrNull()
     }
     Box(modifier.fillMaxSize()) {
         Box(
             Modifier
                 .fillMaxSize()
-                .drawBackdropLayers(sharp, blur)
+                .onSizeChanged { s -> if (s.width > 0 && s.height > 0 && s != hostSize) hostSize = s },
         ) {
             LiquidBackdrop(style)
         }
-        androidx.compose.runtime.CompositionLocalProvider(LocalBackdrop provides BackdropLayers(sharp, blur)) {
+        CompositionLocalProvider(LocalBackdrop provides backdrop) {
             Box(Modifier.fillMaxSize(), content = content)
         }
     }
 }
 
-private fun Modifier.drawBackdropLayers(sharp: GraphicsLayer, blur: GraphicsLayer?): Modifier =
-    this.drawWithContent {
-        val scope = this
-        val intSize = IntSize(scope.size.width.roundToInt(), scope.size.height.roundToInt())
-        sharp.record(density = scope, layoutDirection = scope.layoutDirection, size = intSize) {
-            scope.drawContent()
-        }
-        if (blur != null) {
-            blur.record(density = scope, layoutDirection = scope.layoutDirection, size = intSize) {
-                scope.drawContent()
-            }
-            if (Build.VERSION.SDK_INT >= 31 && blur.renderEffect == null) {
-                runCatching { setBlur(blur, 38f) }
-            }
-        }
-        drawLayer(sharp)
+/** Renders the backdrop at 1/8 resolution and box-blurs it in software → frosted backdrop. */
+private fun buildSoftBackdrop(style: Int, sizePx: IntSize, density: Density): BackdropLayers? {
+    val bw = (sizePx.width / BACKDROP_DOWNSCALE).coerceAtLeast(2)
+    val bh = (sizePx.height / BACKDROP_DOWNSCALE).coerceAtLeast(2)
+    val image = ImageBitmap(bw, bh)
+    val canvas = ComposeCanvas(image)
+    CanvasDrawScope().draw(density, LayoutDirection.Ltr, canvas, Size(bw.toFloat(), bh.toFloat())) {
+        drawLiquidBackdrop(style)
     }
+    val bmp = image.asAndroidBitmap()
+    val pixels = IntArray(bw * bh)
+    bmp.getPixels(pixels, 0, bw, 0, 0, bw, bh)
+    boxBlurArgb(pixels, bw, bh, radius = 4, passes = 2)
+    bmp.setPixels(pixels, 0, bw, 0, 0, bw, bh)
+    return BackdropLayers(image, bw, bh, sizePx.width, sizePx.height)
+}
 
-/** Rich dusk-aurora (0) or warm desert dunes (1) backdrop with soft glows. */
-@Composable
-fun LiquidBackdrop(style: Int, modifier: Modifier = Modifier) {
-    Canvas(modifier.fillMaxSize()) {
-        val w = size.width
-        val h = size.height
-        if (style == 1) {
-            drawRect(
-                Brush.verticalGradient(
-                    0f to Color(0xFF2A123C),
-                    0.38f to Color(0xFF6E2853),
-                    0.68f to Color(0xFFC9654A),
-                    0.88f to Color(0xFFF2A35F),
-                    1f to Color(0xFFF7CF96),
-                )
-            )
-            // warm sun glow
-            drawCircle(
-                Brush.radialGradient(
-                    0f to Color(0xCCFFE2A8),
-                    0.35f to Color(0x66FFB56B),
-                    1f to Color(0x00FFB56B),
-                ),
-                radius = w * 0.62f,
-                center = Offset(w * 0.78f, h * 0.30f),
-            )
-            // dune silhouettes
-            val d1 = Path().apply {
-                moveTo(0f, h * 0.72f)
-                cubicTo(w * 0.25f, h * 0.64f, w * 0.45f, h * 0.80f, w * 0.68f, h * 0.74f)
-                cubicTo(w * 0.82f, h * 0.70f, w * 0.93f, h * 0.76f, w, h * 0.72f)
-                lineTo(w, h); lineTo(0f, h); close()
+private fun boxBlurArgb(pixels: IntArray, w: Int, h: Int, radius: Int, passes: Int) {
+    if (radius <= 0 || w < 3 || h < 3) return
+    val r = radius.coerceAtMost(maxOf(1, minOf(w, h) / 4))
+    val div = 2 * r + 1
+    val tmp = IntArray(pixels.size)
+    repeat(passes) {
+        // horizontal pass: pixels -> tmp
+        for (y in 0 until h) {
+            val row = y * w
+            var a = 0; var rr = 0; var g = 0; var b = 0
+            for (i in -r..r) {
+                val c = pixels[row + i.coerceIn(0, w - 1)]
+                a += (c ushr 24) and 0xFF; rr += (c ushr 16) and 0xFF
+                g += (c ushr 8) and 0xFF; b += c and 0xFF
             }
-            drawPath(d1, Brush.verticalGradient(listOf(Color(0xAA5B1E3E), Color(0xCC2A0F2E))))
-            val d2 = Path().apply {
-                moveTo(0f, h * 0.84f)
-                cubicTo(w * 0.3f, h * 0.77f, w * 0.55f, h * 0.92f, w, h * 0.82f)
-                lineTo(w, h); lineTo(0f, h); close()
+            for (x in 0 until w) {
+                tmp[row + x] = ((a / div) shl 24) or ((rr / div) shl 16) or ((g / div) shl 8) or (b / div)
+                val out = pixels[row + (x - r).coerceIn(0, w - 1)]
+                val inn = pixels[row + (x + r + 1).coerceIn(0, w - 1)]
+                a += ((inn ushr 24) and 0xFF) - ((out ushr 24) and 0xFF)
+                rr += ((inn ushr 16) and 0xFF) - ((out ushr 16) and 0xFF)
+                g += ((inn ushr 8) and 0xFF) - ((out ushr 8) and 0xFF)
+                b += (inn and 0xFF) - (out and 0xFF)
             }
-            drawPath(d2, Color(0xCC1E0B28))
-        } else {
-            drawRect(
-                Brush.linearGradient(
-                    colors = listOf(
-                        Color(0xFF100B2E), Color(0xFF2A175E), Color(0xFF5B2483),
-                        Color(0xFFA43C7D), Color(0xFFE6815C), Color(0xFFF6B97C),
-                    ),
-                    start = Offset(0f, 0f),
-                    end = Offset(w * 0.85f, h),
-                )
-            )
-            // aurora ribbons (soft radial glow blobs)
-            drawCircle(
-                Brush.radialGradient(
-                    0f to Color(0x9967E8FF), 0.45f to Color(0x405AC8FF), 1f to Color(0x005AC8FF),
-                ),
-                radius = w * 0.75f,
-                center = Offset(w * 0.12f, h * 0.18f),
-            )
-            drawCircle(
-                Brush.radialGradient(
-                    0f to Color(0x88C7A6FF), 0.5f to Color(0x30C7A6FF), 1f to Color(0x00C7A6FF),
-                ),
-                radius = w * 0.70f,
-                center = Offset(w * 0.88f, h * 0.32f),
-            )
-            drawCircle(
-                Brush.radialGradient(
-                    0f to Color(0x99FFB584), 0.45f to Color(0x38FF9E6B), 1f to Color(0x00FF9E6B),
-                ),
-                radius = w * 0.85f,
-                center = Offset(w * 0.55f, h * 0.98f),
-            )
-            drawCircle(
-                Brush.radialGradient(
-                    0f to Color(0x558FE8FF), 0.5f to Color(0x208FE8FF), 1f to Color(0x008FE8FF),
-                ),
-                radius = w * 0.55f,
-                center = Offset(w * 0.30f, h * 0.62f),
-            )
-            // flowing aurora ribbons
-            val ribbon = Path().apply {
-                moveTo(-w * 0.1f, h * 0.34f)
-                cubicTo(w * 0.28f, h * 0.20f, w * 0.55f, h * 0.50f, w * 1.1f, h * 0.28f)
+        }
+        // vertical pass: tmp -> pixels
+        for (x in 0 until w) {
+            var a = 0; var rr = 0; var g = 0; var b = 0
+            for (i in -r..r) {
+                val c = tmp[i.coerceIn(0, h - 1) * w + x]
+                a += (c ushr 24) and 0xFF; rr += (c ushr 16) and 0xFF
+                g += (c ushr 8) and 0xFF; b += c and 0xFF
             }
-            drawPath(
-                ribbon,
-                Brush.linearGradient(
-                    listOf(Color(0x0040E0FF), Color(0x5540E0FF), Color(0x44C78FFF), Color(0x00FFB584)),
-                ),
-                style = Stroke(width = w * 0.10f, cap = androidx.compose.ui.graphics.StrokeCap.Round),
-            )
-            val ribbon2 = Path().apply {
-                moveTo(-w * 0.05f, h * 0.56f)
-                cubicTo(w * 0.35f, h * 0.72f, w * 0.62f, h * 0.36f, w * 1.08f, h * 0.60f)
-            }
-            drawPath(
-                ribbon2,
-                Brush.linearGradient(
-                    listOf(Color(0x00C78FFF), Color(0x36C78FFF), Color(0x3AFFB584), Color(0x00FF8F7A)),
-                ),
-                style = Stroke(width = w * 0.07f, cap = androidx.compose.ui.graphics.StrokeCap.Round),
-            )
-            // tiny stars
-            val rnd = java.util.Random(7L)
-            for (i in 0 until 46) {
-                val x = rnd.nextFloat() * w
-                val y = rnd.nextFloat() * h * 0.62f
-                val r = 0.7f + rnd.nextFloat() * 1.5f
-                drawCircle(Color(0x66FFFFFF), radius = r, center = Offset(x, y))
+            for (y in 0 until h) {
+                pixels[y * w + x] = ((a / div) shl 24) or ((rr / div) shl 16) or ((g / div) shl 8) or (b / div)
+                val out = tmp[(y - r).coerceIn(0, h - 1) * w + x]
+                val inn = tmp[(y + r + 1).coerceIn(0, h - 1) * w + x]
+                a += ((inn ushr 24) and 0xFF) - ((out ushr 24) and 0xFF)
+                rr += ((inn ushr 16) and 0xFF) - ((out ushr 16) and 0xFF)
+                g += ((inn ushr 8) and 0xFF) - ((out ushr 8) and 0xFF)
+                b += (inn and 0xFF) - (out and 0xFF)
             }
         }
     }
 }
 
+/** Rich dusk-aurora (0) or warm desert dunes (1) backdrop with soft glows. */
+@Composable
+fun LiquidBackdrop(style: Int, modifier: Modifier = Modifier) {
+    Canvas(modifier.fillMaxSize()) {
+        drawLiquidBackdrop(style)
+    }
+}
+
+/** Pure 2D Canvas drawing (no layers / RenderEffect) so it is safe everywhere. */
+private fun DrawScope.drawLiquidBackdrop(style: Int) {
+    val w = size.width
+    val h = size.height
+    if (w <= 0f || h <= 0f) return
+    if (style == 1) {
+        drawRect(
+            Brush.verticalGradient(
+                0f to Color(0xFF2A123C),
+                0.38f to Color(0xFF6E2853),
+                0.68f to Color(0xFFC9654A),
+                0.88f to Color(0xFFF2A35F),
+                1f to Color(0xFFF7CF96),
+            )
+        )
+        // warm sun glow
+        drawCircle(
+            Brush.radialGradient(
+                0f to Color(0xCCFFE2A8),
+                0.35f to Color(0x66FFB56B),
+                1f to Color(0x00FFB56B),
+            ),
+            radius = w * 0.62f,
+            center = Offset(w * 0.78f, h * 0.30f),
+        )
+        // dune silhouettes
+        val d1 = Path().apply {
+            moveTo(0f, h * 0.72f)
+            cubicTo(w * 0.25f, h * 0.64f, w * 0.45f, h * 0.80f, w * 0.68f, h * 0.74f)
+            cubicTo(w * 0.82f, h * 0.70f, w * 0.93f, h * 0.76f, w, h * 0.72f)
+            lineTo(w, h); lineTo(0f, h); close()
+        }
+        drawPath(d1, Brush.verticalGradient(listOf(Color(0xAA5B1E3E), Color(0xCC2A0F2E))))
+        val d2 = Path().apply {
+            moveTo(0f, h * 0.84f)
+            cubicTo(w * 0.3f, h * 0.77f, w * 0.55f, h * 0.92f, w, h * 0.82f)
+            lineTo(w, h); lineTo(0f, h); close()
+        }
+        drawPath(d2, Color(0xCC1E0B28))
+    } else {
+        drawRect(
+            Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFF100B2E), Color(0xFF2A175E), Color(0xFF5B2483),
+                    Color(0xFFA43C7D), Color(0xFFE6815C), Color(0xFFF6B97C),
+                ),
+                start = Offset(0f, 0f),
+                end = Offset(w * 0.85f, h),
+            )
+        )
+        // aurora glow blobs
+        drawCircle(
+            Brush.radialGradient(
+                0f to Color(0x9967E8FF), 0.45f to Color(0x405AC8FF), 1f to Color(0x005AC8FF),
+            ),
+            radius = w * 0.75f,
+            center = Offset(w * 0.12f, h * 0.18f),
+        )
+        drawCircle(
+            Brush.radialGradient(
+                0f to Color(0x88C7A6FF), 0.5f to Color(0x30C7A6FF), 1f to Color(0x00C7A6FF),
+            ),
+            radius = w * 0.70f,
+            center = Offset(w * 0.88f, h * 0.32f),
+        )
+        drawCircle(
+            Brush.radialGradient(
+                0f to Color(0x99FFB584), 0.45f to Color(0x38FF9E6B), 1f to Color(0x00FF9E6B),
+            ),
+            radius = w * 0.85f,
+            center = Offset(w * 0.55f, h * 0.98f),
+        )
+        drawCircle(
+            Brush.radialGradient(
+                0f to Color(0x558FE8FF), 0.5f to Color(0x208FE8FF), 1f to Color(0x008FE8FF),
+            ),
+            radius = w * 0.55f,
+            center = Offset(w * 0.30f, h * 0.62f),
+        )
+        // flowing aurora ribbons
+        val ribbon = Path().apply {
+            moveTo(-w * 0.1f, h * 0.34f)
+            cubicTo(w * 0.28f, h * 0.20f, w * 0.55f, h * 0.50f, w * 1.1f, h * 0.28f)
+        }
+        drawPath(
+            ribbon,
+            Brush.linearGradient(
+                listOf(Color(0x0040E0FF), Color(0x5540E0FF), Color(0x44C78FFF), Color(0x00FFB584)),
+            ),
+            style = Stroke(width = w * 0.10f, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+        )
+        val ribbon2 = Path().apply {
+            moveTo(-w * 0.05f, h * 0.56f)
+            cubicTo(w * 0.35f, h * 0.72f, w * 0.62f, h * 0.36f, w * 1.08f, h * 0.60f)
+        }
+        drawPath(
+            ribbon2,
+            Brush.linearGradient(
+                listOf(Color(0x00C78FFF), Color(0x36C78FFF), Color(0x3AFFB584), Color(0x00FF8F7A)),
+            ),
+            style = Stroke(width = w * 0.07f, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+        )
+        // tiny stars
+        val rnd = java.util.Random(7L)
+        for (i in 0 until 46) {
+            val x = rnd.nextFloat() * w
+            val y = rnd.nextFloat() * h * 0.62f
+            val r = (0.7f + rnd.nextFloat() * 1.5f) * (w / 1080f).coerceIn(0.25f, 3f)
+            drawCircle(Color(0x66FFFFFF), radius = r.coerceAtLeast(0.35f), center = Offset(x, y))
+        }
+    }
+}
+
 /**
- * Translucent LiquidGlass card: re-samples the blurred backdrop inside its
- * rounded clip, adds a frosted tint, specular top rim and gloss line.
+ * Translucent LiquidGlass card: re-samples the pre-blurred backdrop bitmap at
+ * its own window position inside its rounded clip, adds a frosted tint,
+ * specular top rim and gloss line.
  */
 @Composable
 fun GlassCard(
@@ -282,15 +336,20 @@ fun GlassCard(
     base = base.drawBehind {
         val w = size.width
         val h = size.height
-        val radius = shape.topStart.toPx(size, this).coerceAtLeast(0f)
+        if (w <= 0f || h <= 0f) return@drawBehind
+        val radius = runCatching { shape.topStart.toPx(size, this) }.getOrDefault(0f).coerceAtLeast(0f)
         val path = Path().apply {
             addRoundRect(RoundRect(Rect(Offset.Zero, Size(w, h)), CornerRadius(radius, radius)))
         }
-        if (backdrop != null) {
-            val layer = backdrop.blur ?: backdrop.sharp
+        if (backdrop != null && backdrop.hostWidthPx > 0 && backdrop.hostHeightPx > 0) {
             clipPath(path) {
                 translate(left = -pos.x, top = -pos.y) {
-                    drawLayer(layer)
+                    drawImage(
+                        image = backdrop.image,
+                        dstOffset = IntOffset.Zero,
+                        dstSize = IntSize(backdrop.hostWidthPx, backdrop.hostHeightPx),
+                        filterQuality = FilterQuality.Low,
+                    )
                 }
             }
         }
@@ -316,15 +375,18 @@ fun GlassCard(
             style = Stroke(width = borderPx),
         )
         // crisp gloss line near the top edge
-        val gloss = Path().apply {
-            addRoundRect(
-                RoundRect(
-                    Rect(Offset(radius * 0.55f, borderPx * 1.25f), Size(w - radius * 1.1f, borderPx * 2.1f)),
-                    CornerRadius(borderPx, borderPx),
+        val glossW = (w - radius * 1.1f).coerceAtLeast(0f)
+        if (glossW > borderPx) {
+            val gloss = Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        Rect(Offset(radius * 0.55f, borderPx * 1.25f), Size(glossW, borderPx * 2.1f)),
+                        CornerRadius(borderPx, borderPx),
+                    )
                 )
-            )
+            }
+            drawPath(gloss, Color(0x73FFFFFF))
         }
-        drawPath(gloss, Color(0x73FFFFFF))
     }
     Column(modifier = base.padding(contentPadding), content = content)
 }
