@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,8 +23,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -42,6 +46,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import shuting.top.pifu.AppViewModel
+import shuting.top.pifu.model.BatchItemStatus
+import shuting.top.pifu.model.BatchPngItem
 import shuting.top.pifu.model.EntryKind
 import shuting.top.pifu.model.MuseImageModel
 import shuting.top.pifu.model.PreviewConcept
@@ -70,6 +76,7 @@ fun WorkshopTab(
             item { StepTwoCard(vm) }
         }
         item { StepThreeCard(vm, onOpenAccountSheet) }
+        vm.basePackage?.let { item { PerPngBatchCard(vm) } }
         item { StepFourCard(vm, onGoExport) }
         item { StylePresetCard(vm) }
         item { Spacer(Modifier.height(4.dp)) }
@@ -372,10 +379,15 @@ private fun StepThreeCard(vm: AppViewModel, onOpenAccountSheet: () -> Unit) {
             )
         }
         Spacer(Modifier.height(10.dp))
-        val busy = vm.generatingConceptId != null
+        val busy = vm.anyGenerationBusy
         // v0.1.2: one tap generates BOTH 26-key and 9-key previews in one flow.
         GlassButton(
-            text = if (busy) "正在生成 26+9 预览…" else "一键生成 26+9 预览",
+            text = when {
+                vm.generatingConceptId != null -> "正在生成 26+9 预览…"
+                vm.batchRunning -> "逐张生成进行中…"
+                vm.recoveringLatest -> "正在抓回最新生成图…"
+                else -> "一键生成 26+9 预览"
+            },
             onClick = { vm.generateAllConcepts() },
             modifier = Modifier.fillMaxWidth(),
             primary = true,
@@ -405,12 +417,47 @@ private fun StepThreeCard(vm: AppViewModel, onOpenAccountSheet: () -> Unit) {
             ConceptStatusChip("26 键", vm.conceptPhase["26"], vm.concepts.any { it.id == "26" }, Modifier.weight(1f))
             ConceptStatusChip("9 键", vm.conceptPhase["9"], vm.concepts.any { it.id == "9" }, Modifier.weight(1f))
         }
+        Spacer(Modifier.height(8.dp))
+        // v0.1.5: 1-tap pull of the latest generated image from the Muse conversation / live session viewer
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            GlassButton(
+                text = if (vm.recoveringLatest) "正在抓回最新生成图…" else "抓回最新生成图",
+                onClick = { vm.recoverLatestFromMuse() },
+                modifier = Modifier.weight(1f),
+                enabled = !busy,
+                height = 38.dp,
+                dense = true,
+            )
+            GlassButton(
+                text = "查看实时会话",
+                onClick = { vm.openMuseSession() },
+                modifier = Modifier.weight(1f),
+                enabled = !busy,
+                height = 38.dp,
+                dense = true,
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "如果 Muse 账号会话里已经生成好图片（可点「查看实时会话」直接看），点「抓回最新生成图」就能取回 App，无需重新消耗额度。",
+            style = T.Tiny,
+        )
         if (busy) {
             Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                NoticeBanner(vm.genStatus.ifBlank { "正在生成…" }, modifier = Modifier.weight(1f), tone = 0)
-                Spacer(Modifier.width(8.dp))
-                SoftButton("取消", onClick = { vm.cancelGeneration() }, height = 34.dp, tint = P.Danger)
+            if (vm.generatingConceptId != null || vm.recoveringLatest) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    NoticeBanner(
+                        vm.genStatus.ifBlank { if (vm.recoveringLatest) "正在从 Muse 会话抓回最新生成图…" else "正在生成…" },
+                        modifier = Modifier.weight(1f),
+                        tone = 0,
+                    )
+                    if (vm.generatingConceptId != null) {
+                        Spacer(Modifier.width(8.dp))
+                        SoftButton("取消", onClick = { vm.cancelGeneration() }, height = 34.dp, tint = P.Danger)
+                    }
+                }
+            } else {
+                NoticeBanner("逐张生成进行中，进度见下方「按底包逐张生成」卡片…", tone = 0)
             }
         }
         vm.genError?.let {
@@ -464,7 +511,7 @@ private fun ConceptStatusChip(label: String, phase: String?, hasImage: Boolean, 
 private fun ConceptSlot(vm: AppViewModel, id: String, modifier: Modifier = Modifier) {
     val concept: PreviewConcept? = vm.concepts.firstOrNull { it.id == id }
     val phase = vm.conceptPhase[id]
-    val isBusy = vm.generatingConceptId != null
+    val isBusy = vm.anyGenerationBusy
     val title = if (id == "26") "26 键概念图" else "9 键概念图"
     val subtitle = if (id == "26") "全键盘 · 背景/宽幅" else "九宫格 · 按键/方形"
     Column(
@@ -561,7 +608,7 @@ private fun ConceptSlot(vm: AppViewModel, id: String, modifier: Modifier = Modif
 @Composable
 private fun StepFourCard(vm: AppViewModel, onGoExport: () -> Unit) {
     GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
-        StepHeader(4, "确认后 1:1 写回底包", "把确认的预览图按每个 PNG 的原始像素尺寸重绘，并写入音效 / 更新 Info.txt")
+        StepHeader(4, "确认后 1:1 写回底包", "把逐张生成的 PNG / 确认的预览图按每个 PNG 的原始像素尺寸写入，并写入音效 / 更新 Info.txt")
         Spacer(Modifier.height(10.dp))
         Text("新皮肤名称（写入 Info.txt 的 Name=）", style = T.Caption)
         Spacer(Modifier.height(5.dp))
@@ -574,14 +621,17 @@ private fun StepFourCard(vm: AppViewModel, onGoExport: () -> Unit) {
         Spacer(Modifier.height(10.dp))
         val confirmedCount = vm.concepts.count { it.confirmed }
         val preset = vm.keycapPreset
-        val canCompose = vm.basePackage != null && (confirmedCount > 0 || preset != null) && !vm.composing
+        val batchDone = vm.batchItems.count { it.selected && it.status == BatchItemStatus.DONE && it.outFile.isNotBlank() }
+        val canCompose = vm.basePackage != null && (confirmedCount > 0 || batchDone > 0 || preset != null) && !vm.composing
         GlassButton(
             text = when {
                 vm.composing -> "正在合成并打包…"
                 vm.basePackage == null -> "请先在第 1 步选择底包"
+                batchDone > 0 && confirmedCount > 0 -> "1:1 写入底包（逐张 $batchDone 张 + 预览图 $confirmedCount 张）"
+                batchDone > 0 -> "1:1 写入底包（逐张 $batchDone 张）"
                 confirmedCount > 0 -> "1:1 写入底包（$confirmedCount 张预览图）"
                 preset != null -> "离线写入底包（${preset.name}）"
-                else -> "请先确认预览图，或选一个内置键帽"
+                else -> "请先确认预览图 / 逐张生成 / 选内置键帽"
             },
             onClick = { vm.composeBase() },
             modifier = Modifier.fillMaxWidth(),
@@ -669,6 +719,242 @@ private fun Thumb(bmp: android.graphics.Bitmap?) {
             )
         } else {
             Text("无", style = T.Tiny)
+        }
+    }
+}
+
+@Composable
+private fun PerPngBatchCard(vm: AppViewModel) {
+    val items = vm.batchItems
+    if (items.isEmpty()) return
+    val eligible = items.count { !it.skippedByDefault }
+    val skipped = items.count { it.skippedByDefault }
+    val selectedCount = items.count { it.selected }
+    val doneSelected = items.count { it.selected && it.status == BatchItemStatus.DONE }
+    val remaining = items.count { it.selected && it.status != BatchItemStatus.DONE }
+    val busy = vm.batchRunning
+    val conceptBusy = vm.generatingConceptId != null || vm.recoveringLatest
+    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color(0x2AFFFFFF))))
+                    .border(1.dp, Color(0x66FFFFFF), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("▦", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = P.Ink)
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("按底包逐张生成（${selectedCount} 张）", style = T.CardTitle)
+                Text(
+                    "读取底包里每一张 PNG，按文件名 / 用途 / 真实 W×H 宽高比逐张生图并裁到精确尺寸；每张完成即自动保存，可直接用于第 4 步写回底包",
+                    style = T.Caption, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            StatPill("可生成 $eligible 张", P.Aqua, Modifier.weight(1f))
+            StatPill("已跳过 $skipped 张占位图", P.InkDim, Modifier.weight(1f))
+            StatPill("已完成 $doneSelected 张", P.Success, Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(8.dp))
+        NoticeBanner(
+            text = when {
+                busy && vm.batchPaused -> "已暂停：当前这一张完成后暂停后续任务，点「继续」恢复"
+                busy -> "已完成 ${vm.batchCompleted} / ${vm.batchTotal} · 当前：${vm.batchCurrentPath.ifBlank { "—" }} · 账号：${vm.batchAccountLabel.ifBlank { "—" }}"
+                remaining > 0 -> "已勾选 $selectedCount 张（$doneSelected 张已完成，$remaining 张待生成）。逐张顺序调用 Muse（每张约 20 秒–3 分钟）；可暂停 / 取消，已完成的一张会自动保存，不会丢进度。"
+                else -> "已勾选 $selectedCount 张，全部 $doneSelected 张已完成。可展开列表用单张「重生成」，或取消勾选后重新生成。"
+            },
+            tone = if (busy && vm.batchPaused) 2 else 0,
+        )
+        if (busy) {
+            Spacer(Modifier.height(6.dp))
+            val frac = if (vm.batchTotal > 0) (vm.batchCompleted.toFloat() / vm.batchTotal.toFloat()).coerceIn(0f, 1f) else 0f
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0x22000000)),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(frac)
+                        .height(6.dp)
+                        .background(Brush.horizontalGradient(listOf(P.Aqua, P.Violet))),
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        if (busy) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                GlassButton(
+                    text = if (vm.batchPaused) "继续" else "暂停",
+                    onClick = { vm.toggleBatchPause() },
+                    modifier = Modifier.weight(1f),
+                    height = 38.dp,
+                    dense = true,
+                )
+                GlassButton(
+                    text = "取消逐张生成",
+                    onClick = { vm.cancelBatch() },
+                    modifier = Modifier.weight(1f),
+                    height = 38.dp,
+                    dense = true,
+                    danger = true,
+                )
+            }
+        } else {
+            GlassButton(
+                text = if (remaining > 0) "按底包逐张生成（$selectedCount 张 · 待生成 $remaining 张）" else "按底包逐张生成（$selectedCount 张）",
+                onClick = { vm.startBatch() },
+                modifier = Modifier.fillMaxWidth(),
+                primary = true,
+                enabled = !conceptBusy && selectedCount > 0 && remaining > 0,
+                height = 44.dp,
+            )
+            if (remaining == 0 && selectedCount > 0) {
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    SoftButton(
+                        text = "重新生成全部已勾选（$selectedCount 张）",
+                        onClick = { vm.resetBatchDoneItems() },
+                        modifier = Modifier.weight(1f),
+                        height = 32.dp,
+                        enabled = !conceptBusy,
+                    )
+                }
+            }
+        }
+        vm.batchError?.let {
+            Spacer(Modifier.height(6.dp))
+            NoticeBanner(it, tone = 3)
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SoftButton(
+                text = if (vm.batchExpanded) "收起逐张列表 ▴" else "展开逐张列表（$doneSelected / $selectedCount 已完成）▾",
+                onClick = { vm.batchExpanded = !vm.batchExpanded },
+                height = 32.dp,
+            )
+            Spacer(Modifier.weight(1f))
+            if (vm.batchExpanded) {
+                SoftButton(text = "全选", onClick = { vm.setAllBatchSelected(true) }, height = 30.dp, enabled = !busy)
+                Spacer(Modifier.width(5.dp))
+                SoftButton(text = "全不选", onClick = { vm.setAllBatchSelected(false) }, height = 30.dp, enabled = !busy)
+            }
+        }
+        if (vm.batchExpanded) {
+            Spacer(Modifier.height(8.dp))
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0x1A000000))
+                    .verticalScroll(rememberScrollState())
+                    .padding(8.dp),
+            ) {
+                items.forEachIndexed { index, item ->
+                    BatchItemRow(vm, index, item)
+                    Spacer(Modifier.height(5.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatchItemRow(vm: AppViewModel, index: Int, item: BatchPngItem) {
+    val statusTint = when (item.status) {
+        BatchItemStatus.QUEUED -> P.InkDim
+        BatchItemStatus.GENERATING -> P.Aqua
+        BatchItemStatus.DONE -> P.Success
+        BatchItemStatus.ERROR -> P.Danger
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (item.selected) Color(0x22FFFFFF) else Color(0x0DFFFFFF))
+            .padding(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(if (item.selected) P.Aqua.copy(alpha = 0.25f) else Color(0x33000000))
+                    .border(1.dp, if (item.selected) P.Aqua else P.InkFaint, CircleShape)
+                    .clickable { vm.toggleBatchItem(index) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(if (item.selected) "✓" else "", fontSize = 11.sp, color = P.Aqua, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.width(6.dp))
+            Box(
+                Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0x26FFFFFF))
+                    .border(0.8.dp, Color(0x33FFFFFF), RoundedCornerShape(8.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                val bmp = item.bitmap ?: vm.basePackage?.thumbnails?.get(item.path)
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(38.dp),
+                    )
+                } else {
+                    Text("PNG", fontSize = 8.sp, color = P.InkFaint)
+                }
+            }
+            Spacer(Modifier.width(7.dp))
+            Column(Modifier.weight(1f)) {
+                Text(item.path, style = T.Mono.copy(fontSize = 10.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PillBadge(item.role.label, tint = roleTint(item.role), bg = roleTint(item.role).copy(alpha = 0.14f))
+                    Spacer(Modifier.width(5.dp))
+                    Text("${item.width}×${item.height}", style = T.Tiny.copy(color = P.InkDim))
+                    if (item.skippedByDefault) {
+                        Spacer(Modifier.width(5.dp))
+                        Text("已跳过：${item.skipReason}", style = T.Tiny.copy(color = P.Warn), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            Spacer(Modifier.width(5.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                PillBadge(item.status.label, tint = statusTint, bg = statusTint.copy(alpha = 0.14f))
+                if (!vm.batchRunning) {
+                    Spacer(Modifier.height(4.dp))
+                    SoftButton(
+                        text = when (item.status) {
+                            BatchItemStatus.DONE -> "重生成"
+                            BatchItemStatus.ERROR -> "重试"
+                            else -> "生成"
+                        },
+                        onClick = { vm.retryBatchItem(index) },
+                        height = 26.dp,
+                        tint = if (item.status == BatchItemStatus.ERROR) P.Danger else P.Ink,
+                        enabled = !vm.anyGenerationBusy,
+                    )
+                }
+            }
+        }
+        item.error?.let { err ->
+            Spacer(Modifier.height(3.dp))
+            Text(err, style = T.Tiny.copy(color = P.Danger), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (item.status == BatchItemStatus.DONE && item.source.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(item.source, style = T.Tiny.copy(fontSize = 9.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

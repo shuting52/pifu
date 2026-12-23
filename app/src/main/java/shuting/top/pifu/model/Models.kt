@@ -96,6 +96,30 @@ data class PreviewConcept(
     val source: String = "",
 )
 
+/** v0.1.5: per-PNG batch generation (按底包 PNG 数量逐张生成). */
+enum class BatchItemStatus(val label: String) {
+    QUEUED("排队中"),
+    GENERATING("生成中"),
+    DONE("已完成"),
+    ERROR("失败"),
+}
+
+data class BatchPngItem(
+    val path: String,
+    val role: ImageRole,
+    val width: Int,
+    val height: Int,
+    val sizeBytes: Long,
+    val skippedByDefault: Boolean = false,
+    val skipReason: String = "",
+    val selected: Boolean = true,
+    val status: BatchItemStatus = BatchItemStatus.QUEUED,
+    val bitmap: Bitmap? = null,
+    val source: String = "",
+    val error: String? = null,
+    val outFile: String = "",
+)
+
 // ---------------------------------------------------------------- Reference image
 
 data class ReferenceImage(

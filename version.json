@@ -1,18 +1,23 @@
 {
-  "versionCode": 5,
-  "versionName": "0.1.4",
-  "apkUrl": "https://github.com/shuting52/pifu/releases/download/v0.1.4/shuting-pifu-v0.1.4.apk",
-  "sha256": "47a07b99e6a24690ae8be1deacccec4b625fa578e9b82b8411b295e50ff3c158",
+  "versionCode": 6,
+  "versionName": "0.1.5",
+  "apkUrl": "https://github.com/shuting52/pifu/releases/download/v0.1.5/shuting-pifu-v0.1.5.apk",
+  "sha256": "4b936a76ba3636c022950edd525ba51b389e81f1bb13f6ac858c8dd648c63c1d",
   "publishedAt": "2026-12-24",
   "notes": {
     "fixes": [
-      "修真登录被误拦（兼容 Muse 对话主页）：v0.1.3 只认 probeSession() 返回 HTTP 200 JSON 用户记录，而真实 muse.ai 是 Next.js App Router 应用（/api/me 等返回 404/307/HTML），已登录的对话主页点「我已登录，返回」因此提示「尚未检测到登录态」。现在在保留严格登录/验证码闸门的前提下，识别真实已登录的 Muse 对话工作区（底部 消息 / Message / Ask 输入框、消息线程 DOM、语音按钮 +「+」按钮），确认后自动保存 Cookie 与邮箱并返回",
-      "严格防假验证保持不变：检测到邮箱 / 密码 / 验证码输入框，或 Verify / Resend / Send code / Sign in / Log in / 验证码 / 重新发送 / 获取验证码 / 登录 / 注册 / 6-digit / 6 位 / 查收邮箱 等登录或验证码界面时，绝不自动完成；此时手动返回会提示「请先完成邮箱/验证码登录」，绝不保存假会话"
+      "修「账号那边明明有记录了，软件这边怎么会失败」：MuseWebGenerator 重写为 Mutex 严格串行队列，26 键 / 9 键 / 逐张生成共用同一个 muse.ai 会话绝不并发；每次生成前都重新注入并 flush 账号 Cookie",
+      "修「未找到 Muse 输入框（页面可能未登录或结构变化）」：隐藏 WebView 改为真实 390×844dp 移动端视口（不再是 1×1px）；加载后每 500ms 重试、最长等 25 秒直到 React/Next.js 水合出输入框；匹配 textarea / contenteditable / role=textbox 及占位含 消息 / Message / Ask / 输入 / 说点什么 / anything 的输入框，不再因页面标题是「Muse — Your Personal AI Agent from Meta」而误判",
+      "输入改为 React 兼容写法（原生 value setter + InputEvent；contenteditable 用 execCommand insertText 或 beforeinput/input），再点击可见的 Send/发送 按钮或回车；若提示词仍留在输入框会自动重试发送",
+      "抓图改为发送前先快照全部已有图片，再轮询新出现的大图（naturalWidth≥180、naturalHeight≥100 且加载完成，排除头像/图标/logo），优先页面内带登录态 fetch 取回原图（canvas 兜底），失败再用 OkHttp 带 Muse Cookie 下载",
+      "新增「查看实时会话」与「抓回最新生成图」：如果 Muse 账号会话里已经生成好效果图，可以打开实时会话直接看，点一下就能把最新生成图抓回 App，不必重新消耗额度"
     ],
     "improvements": [
-      "邮箱识别顺序：本次登录表单输入的邮箱 → fetch 响应 / self.__next_f / __NEXT_DATA__ / 页面文本中发现的邮箱 → 可选的 probeSession() 结果；都读不到时保存为「待读取邮箱」，不会丢掉已输入的邮箱",
-      "对话主页自动返回需连续 1.2 秒保持稳定后才触发，避免跳转中途闪一下误完成",
-      "重新登录邮箱锁定保持：确认登录了其他邮箱时阻断保存并提示邮箱不一致；邮箱无法从 JS 状态提取但登录表单已预填目标邮箱时，确认进入对话主页后按目标邮箱保存"
+      "新增「按底包逐张生成（N 张）」：读取底包真实 PNG 列表，按文件名/用途自动分类，自动跳过 ≤16×16 或完全透明的占位图（显示「可生成 X 张 · 已跳过 Y 张占位图」），可展开逐张勾选/取消",
+      "每张 PNG 生成专属提示词（文件名 + 角色分类 + 真实 W×H 宽高比），生成后自动裁切到精确 W×H RGBA PNG，按键/图标类保留原始透明轮廓",
+      "逐张队列严格串行：实时进度条（已完成 x / N + 当前文件名 + 使用账号）、暂停 / 继续 / 取消、每张状态（排队中 / 生成中 / 已完成 / 失败）+ 缩略图 + 单张重试；每张完成立即自动保存并写入清单，中断后不丢进度，可直接进入第 4 步「1:1 写回底包」",
+      "多账号自动轮换：某账号遇到额度 / 限流 / 登录失效时自动切换下一个已启用账号，被阻断时如实显示原始错误",
+      "保留 v0.1.4 全部功能：原生 Muse 登录检测、音效工坊、精简设置、启动自动检查更新弹窗、257 张 PNG 预览折叠窗口"
     ]
   }
 }

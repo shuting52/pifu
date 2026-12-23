@@ -10,6 +10,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import shuting.top.pifu.model.ImageRole
 import shuting.top.pifu.model.MuseApiConfig
 import shuting.top.pifu.model.MuseImageModel
 import java.util.concurrent.TimeUnit
@@ -124,4 +125,53 @@ object MuseClient {
 
     fun buildImageEditPrompt(basePrompt: String, concept: String): String =
         "$basePrompt\n【画面类型】$concept"
+
+    /** v0.1.5: targeted prompt for ONE base-package PNG asset (filename + role + exact W×H aspect). */
+    fun buildBatchAssetPrompt(
+        stylePrompt: String,
+        path: String,
+        role: ImageRole,
+        width: Int,
+        height: Int,
+        model: MuseImageModel,
+    ): String {
+        val fileName = path.substringAfterLast('/')
+        val dir = path.substringBeforeLast('/', "").ifBlank { "res/" }
+        val w = width.coerceAtLeast(1)
+        val h = height.coerceAtLeast(1)
+        val aspect = w.toFloat() / h.toFloat()
+        val orient = when {
+            aspect > 1.25f -> "横向宽幅"
+            aspect < 0.8f -> "竖向长幅"
+            else -> "方形 / 近方形"
+        }
+        val g = gcd(w, h)
+        val ratio = "${w / g}:${h / g}"
+        val roleHint = when (role) {
+            ImageRole.BACKGROUND -> "整幅键盘背景（铺满画面、不要出现明显单个主体，便于作为底图）"
+            ImageRole.KEYCAP -> "单个按键键帽素材（主体居中、圆角轮廓清晰、边缘干净）"
+            ImageRole.KEYCAP_PRESSED -> "按键按下态素材（比常态略深、带柔和内阴影，主体居中、圆角轮廓清晰）"
+            ImageRole.CANDIDATE -> "候选栏背景条（横向条形，可留出文字空间）"
+            ImageRole.ICON -> "小图标 / 符号素材（主体居中、简洁清晰）"
+            ImageRole.PREVIEW -> "皮肤整体预览效果图（完整键盘界面居中展示）"
+            ImageRole.OTHER -> "皮肤组件素材（按文件名与目标尺寸构图，主体居中）"
+        }
+        val style = stylePrompt.ifBlank { buildStylePrompt("LiquidGlass") }
+        return "【模型】请使用 ${model.id}（${model.label}）生成。\n" +
+            "【画面】安卓手机输入法皮肤底包中的这一张 PNG 素材：文件名 $fileName（目录 $dir，分类：${role.label}）。" +
+            "画面用途：$roleHint。目标尺寸 ${w}×${h} 像素，宽高比 $ratio（约 ${String.format(java.util.Locale.ROOT, "%.2f", aspect)}:1，$orient 构图）。\n" +
+            "【风格】$style。\n" +
+            "【要求】只生成这一张素材，按 ${w}×${h} 的比例构图，主体居中，高清、边缘清晰、玻璃质感通透、无多余文字、无水印、无手机边框。"
+    }
+
+    private fun gcd(a: Int, b: Int): Int {
+        var x = a.coerceAtLeast(1)
+        var y = b.coerceAtLeast(1)
+        while (y != 0) {
+            val t = x % y
+            x = y
+            y = t
+        }
+        return x.coerceAtLeast(1)
+    }
 }

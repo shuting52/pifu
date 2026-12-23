@@ -15,13 +15,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import shuting.top.pifu.model.AccountDiagnostic
 import shuting.top.pifu.model.BaseThumbView
+import shuting.top.pifu.model.BatchItemStatus
+import shuting.top.pifu.model.BatchPngItem
 import shuting.top.pifu.model.ComposeResult
 import shuting.top.pifu.model.ExportRecord
+import shuting.top.pifu.model.ImageRole
 import shuting.top.pifu.model.MuseAccount
 import shuting.top.pifu.model.MuseApiConfig
 import shuting.top.pifu.model.MuseImageModel
@@ -43,6 +53,7 @@ import shuting.top.pifu.net.MuseWebGenerator
 import shuting.top.pifu.net.UpdateException
 import shuting.top.pifu.platform.AccountStore
 import shuting.top.pifu.platform.ImeApplier
+import shuting.top.pifu.platform.MuseSessionActivity
 import shuting.top.pifu.platform.NativeMuseAuthActivity
 import shuting.top.pifu.platform.SettingsStore
 import shuting.top.pifu.skin.AudioFormatException
@@ -52,9 +63,11 @@ import shuting.top.pifu.skin.SkinComposer
 import shuting.top.pifu.skin.SkinPackageParser
 import shuting.top.pifu.skin.SoundStudio
 import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.coroutines.resume
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx: Context get() = getApplication()
@@ -338,21 +351,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         baseLoading = true
         composeResult = null
         composeRecords = emptyList()
+        cancelBatchInternal(notify = false)
         viewModelScope.launch {
             try {
                 val parsed = withContext(Dispatchers.IO) {
                     val name = SkinPackageParser.displayName(ctx, uri)
                     SkinPackageParser.parseUri(ctx, uri, name)
                 }
+                val initialBatch = withContext(Dispatchers.IO) { buildInitialBatch(parsed) }
                 basePackage = parsed
+                batchItems.clear()
+                batchItems.addAll(initialBatch)
+                batchError = null
+                batchExpanded = false
+                batchRunning = false
+                batchPaused = false
+                batchCompleted = 0
+                batchTotal = 0
+                batchCurrentPath = ""
+                batchAccountLabel = ""
                 if (skinName.isBlank()) {
                     val baseName = parsed.originalName.ifBlank { parsed.format.label + "皮肤" }
                     skinName = "$baseName·淑婷"
                 }
                 SettingsStore.setSkinName(ctx, skinName)
-                showToast("已解析底包：${parsed.entries.size} 个文件")
+                showToast("已解析底包：${parsed.entries.size} 个文件 · PNG ${parsed.pngEntries.size} 张")
             } catch (e: Exception) {
                 basePackage = null
+                batchItems.clear()
                 baseError = "底包解析失败：${e.message ?: e.javaClass.simpleName}"
             } finally {
                 baseLoading = false
@@ -361,10 +387,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearBase() {
+        cancelBatchInternal(notify = false)
         basePackage = null
         baseError = null
         composeResult = null
         composeRecords = emptyList()
+        batchItems.clear()
+        batchError = null
+        batchExpanded = false
         lightbox = null
         pngGalleryOpen = false
     }
@@ -403,20 +433,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** One tap: generate BOTH the 26-key and 9-key preview concepts in one sequential flow. */
     fun generateAllConcepts() {
-        if (generatingConceptId != null) {
-            showToast("正在生成中，请稍候…")
+        if (anyGenerationBusy) {
+            showToast(if (batchRunning) "正在逐张生成中，请先暂停或取消后再生成 26+9 预览" else "正在生成中，请稍候…")
             return
         }
         startGeneration(listOf("26", "9"))
     }
 
     fun generateConcept(id: String) {
-        if (generatingConceptId != null) {
-            showToast("正在生成中，请稍候…")
+        if (anyGenerationBusy) {
+            showToast(if (batchRunning) "正在逐张生成中，请先暂停或取消后再生成预览" else "正在生成中，请稍候…")
             return
         }
         startGeneration(listOf(id))
     }
+
+    val anyGenerationBusy: Boolean get() = generatingConceptId != null || batchRunning || recoveringLatest
 
     private fun startGeneration(ids: List<String>) {
         genError = null
@@ -538,6 +570,544 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ------------------------------------------------------------ v0.1.5 抓回最新生成图 / 实时会话
+    var recoveringLatest by mutableStateOf(false)
+
+    /** Pull the latest generated image from the logged-in Muse conversation with 1 tap. */
+    fun recoverLatestFromMuse() {
+        if (recoveringLatest) return
+        if (anyGenerationBusy) {
+            showToast("正在生成中，请稍候…")
+            return
+        }
+        val acc = activeAccount()
+        if (acc == null) {
+            genError = "请先登录 Muse 账号，再从 Muse 会话抓回最新生成图"
+            return
+        }
+        if (acc.cookies.isBlank()) {
+            genError = "当前账号没有可用的登录 Cookie，请重新登录"
+            return
+        }
+        recoveringLatest = true
+        genError = null
+        genStatus = "正在从 Muse 会话抓回最新生成图…"
+        MuseWebGenerator.prepare(ctx)
+        MuseWebGenerator.recoverLatest(acc.cookies) { result ->
+            recoveringLatest = false
+            genStatus = ""
+            result.onSuccess { bmp ->
+                acceptRecoveredBitmap(bmp, "Muse 会话抓回 · ${acc.email.ifBlank { "待读取邮箱" }}")
+            }.onFailure { e ->
+                genError = "抓回最新生成图失败：${e.message ?: "未知错误"}"
+            }
+        }
+    }
+
+    /** Open the visible in-app Muse live session (active account cookies). */
+    var museSessionLauncher: ((Intent) -> Unit)? = null
+
+    private fun buildMuseSessionIntent(): Intent? {
+        val acc = activeAccount()
+        if (acc == null) {
+            showToast("请先登录 Muse 账号")
+            return null
+        }
+        if (acc.cookies.isBlank()) {
+            showToast("当前账号没有可用的登录 Cookie，请重新登录")
+            return null
+        }
+        return Intent(ctx, MuseSessionActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(MuseSessionActivity.EXTRA_COOKIE, acc.cookies)
+            putExtra(MuseSessionActivity.EXTRA_ACCOUNT, acc.email.ifBlank { "待读取邮箱" })
+            val liveUrl = runCatching { MuseWebGenerator.currentUrl() }.getOrNull().orEmpty()
+            if (liveUrl.startsWith("https://muse.ai") || liveUrl.startsWith("https://www.muse.ai")) {
+                putExtra(MuseSessionActivity.EXTRA_URL, liveUrl)
+            }
+        }
+    }
+
+    fun openMuseSession() {
+        val i = buildMuseSessionIntent() ?: return
+        val launcher = museSessionLauncher
+        if (launcher != null) {
+            runCatching { launcher(i) }.onFailure {
+                runCatching { ctx.startActivity(i) }
+            }
+        } else {
+            runCatching { ctx.startActivity(i) }.onFailure {
+                showToast("无法打开实时会话：${it.message ?: it.javaClass.simpleName}")
+            }
+        }
+    }
+
+    fun acceptMuseSessionCapture(bmp: Bitmap) {
+        acceptRecoveredBitmap(bmp, "Muse 实时会话抓回")
+    }
+
+    fun acceptRecoveredBitmap(bmp: Bitmap, sourceLabel: String = "Muse 会话抓回") {
+        val target = listOf("26", "9").firstOrNull { conceptPhase[it] == "error" }
+            ?: if (concepts.none { it.id == "26" }) "26" else if (concepts.none { it.id == "9" }) "9" else "26"
+        val concept26 = target == "26"
+        val title = if (concept26) "26 键概念图" else "9 键概念图"
+        val subtitle = if (concept26) "全键盘布局 · 用于背景/宽幅素材" else "九宫格布局 · 用于按键/方形素材"
+        val size = if (concept26) "1536x1024" else "1024x1024"
+        val concept = PreviewConcept(
+            id = target, title = title, subtitle = subtitle,
+            prompt = "抓回自 Muse 会话最新生成图", size = size,
+            bitmap = bmp, confirmed = false, source = sourceLabel,
+        )
+        val idx = concepts.indexOfFirst { it.id == target }
+        if (idx >= 0) concepts[idx] = concept else concepts.add(concept)
+        conceptPhase[target] = "done"
+        genError = null
+        composeResult = null
+        composeRecords = emptyList()
+        showToast("已抓回最新生成图 → 放入 $title（请点确认）")
+    }
+
+    // ------------------------------------------------------------ v0.1.5 按底包 PNG 数量逐张生成
+    val batchItems = mutableStateListOf<BatchPngItem>()
+    var batchRunning by mutableStateOf(false)
+    var batchPaused by mutableStateOf(false)
+    var batchExpanded by mutableStateOf(false)
+    var batchCompleted by mutableStateOf(0)
+    var batchTotal by mutableStateOf(0)
+    var batchCurrentPath by mutableStateOf("")
+    var batchAccountLabel by mutableStateOf("")
+    var batchError by mutableStateOf<String?>(null)
+    private var batchJob: Job? = null
+    private var batchCancelled = false
+    private val batchBlockedAccounts = mutableSetOf<String>()
+
+    private fun enabledMuseAccounts(): List<MuseAccount> =
+        accounts.filter { !it.disabled && it.cookies.isNotBlank() }
+
+    private fun shouldRotateAccount(msg: String): Boolean {
+        val m = msg.lowercase(Locale.ROOT)
+        return listOf(
+            "额度", "quota", "rate limit", "rate_limit", "too many", "429", "上限", "次数",
+            "频繁", "登录已失效", "登录已过期", "未登录", "unauthorized", "401", "403",
+        ).any { m.contains(it) }
+    }
+
+    private fun batchDir(): File = File(ctx.cacheDir, "skinmaker/batch").apply { mkdirs() }
+
+    private fun batchManifestFile(): File = File(batchDir(), "manifest.json")
+
+    private fun baseKeyOf(base: SkinPackageInfo): String {
+        val f = File(base.cachePath)
+        return "${base.fileName}|${f.length()}"
+    }
+
+    private data class RestoredBatchAsset(val file: File, val label: String)
+
+    private fun loadBatchManifest(base: SkinPackageInfo): Map<String, RestoredBatchAsset> {
+        val out = LinkedHashMap<String, RestoredBatchAsset>()
+        try {
+            val f = batchManifestFile()
+            if (!f.exists()) return out
+            val root = JSONObject(f.readText())
+            if (root.optString("baseKey", "") != baseKeyOf(base)) return out
+            val arr = root.optJSONArray("items") ?: return out
+            val dir = batchDir()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val path = o.optString("path", "")
+                val name = o.optString("file", "")
+                if (path.isBlank() || name.isBlank()) continue
+                val file = File(dir, name)
+                if (file.exists() && file.length() > 0L) {
+                    out[path] = RestoredBatchAsset(file, o.optString("source", ""))
+                }
+            }
+        } catch (_: Throwable) { /* corrupt manifest ignored */ }
+        return out
+    }
+
+    private fun saveBatchManifest(base: SkinPackageInfo) {
+        runCatching {
+            val root = JSONObject()
+            root.put("baseKey", baseKeyOf(base))
+            val arr = JSONArray()
+            batchItems.forEach { item ->
+                val f = File(item.outFile)
+                if (item.status == BatchItemStatus.DONE && item.outFile.isNotBlank() && f.exists() && f.length() > 0L) {
+                    arr.put(
+                        JSONObject()
+                            .put("path", item.path)
+                            .put("file", f.name)
+                            .put("source", item.source)
+                    )
+                }
+            }
+            root.put("items", arr)
+            batchManifestFile().writeText(root.toString())
+        }
+    }
+
+    private fun isFullyTransparent(bmp: Bitmap): Boolean {
+        if (!bmp.hasAlpha()) return false
+        val w = bmp.width
+        val h = bmp.height
+        if (w <= 0 || h <= 0) return true
+        val px = IntArray(w * h)
+        bmp.getPixels(px, 0, w, 0, 0, w, h)
+        for (p in px) {
+            if (((p ushr 24) and 0xFF) != 0) return false
+        }
+        return true
+    }
+
+    private fun batchSkipReason(base: SkinPackageInfo, e: shuting.top.pifu.model.SkinEntry): String? {
+        if (e.width <= 0 || e.height <= 0) return "无法读取尺寸"
+        if (e.width <= 16 && e.height <= 16) return "≤16×16 占位图"
+        val th = base.thumbnails[e.path]
+        if (th != null && isFullyTransparent(th)) return "完全透明占位图"
+        return null
+    }
+
+    private fun decodeThumbFile(path: String, maxEdge: Int = 168): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= maxEdge || bounds.outHeight / (sample * 2) >= maxEdge) sample *= 2
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val bmp = BitmapFactory.decodeFile(path, opts) ?: return null
+        val dm = maxOf(bmp.width, bmp.height)
+        if (dm > maxEdge) {
+            val scale = maxEdge.toFloat() / dm
+            val tw = (bmp.width * scale).toInt().coerceAtLeast(1)
+            val th = (bmp.height * scale).toInt().coerceAtLeast(1)
+            val scaled = runCatching { Bitmap.createScaledBitmap(bmp, tw, th, true) }.getOrNull()
+            if (scaled != null && scaled !== bmp) {
+                bmp.recycle()
+                return scaled
+            }
+        }
+        return bmp
+    }
+
+    private fun buildInitialBatch(base: SkinPackageInfo): List<BatchPngItem> {
+        val restored = loadBatchManifest(base)
+        return base.pngEntries.map { e ->
+            val skip = batchSkipReason(base, e)
+            val saved = restored[e.path]
+            val savedThumb = saved?.let { decodeThumbFile(it.file.absolutePath) }
+            val restoredOk = saved != null && savedThumb != null
+            val restoredPath = if (restoredOk) saved?.file?.absolutePath.orEmpty() else ""
+            BatchPngItem(
+                path = e.path,
+                role = e.role,
+                width = e.width,
+                height = e.height,
+                sizeBytes = e.sizeBytes,
+                skippedByDefault = skip != null,
+                skipReason = skip ?: "",
+                selected = if (restoredOk) true else skip == null,
+                status = if (restoredOk) BatchItemStatus.DONE else BatchItemStatus.QUEUED,
+                bitmap = savedThumb,
+                source = if (restoredOk) saved?.label.orEmpty().ifBlank { "已保存的逐张生成图" } else "",
+                error = null,
+                outFile = restoredPath,
+            )
+        }
+    }
+
+    fun toggleBatchItem(index: Int) {
+        if (index !in batchItems.indices) return
+        if (batchRunning) {
+            showToast("逐张生成进行中，暂停或取消后再调整勾选")
+            return
+        }
+        val cur = batchItems[index]
+        batchItems[index] = cur.copy(selected = !cur.selected)
+    }
+
+    fun setAllBatchSelected(select: Boolean) {
+        if (batchRunning) {
+            showToast("逐张生成进行中，暂停或取消后再调整勾选")
+            return
+        }
+        for (i in batchItems.indices) batchItems[i] = batchItems[i].copy(selected = select)
+    }
+
+    fun startBatch() {
+        if (anyGenerationBusy || batchJob?.isActive == true) {
+            showToast("正在生成中，请稍候…")
+            return
+        }
+        if (generatingConceptId != null) {
+            showToast("正在生成 26/9 预览图，请等它完成后再逐张生成")
+            return
+        }
+        val base = basePackage ?: return
+        val targets = batchItems.withIndex()
+            .filter { it.value.selected && it.value.status != BatchItemStatus.DONE }
+            .map { it.index }
+        if (targets.isEmpty()) {
+            val selected = batchItems.count { it.selected }
+            batchError = if (selected == 0) {
+                "没有勾选要生成的 PNG：展开列表勾选后再生成。"
+            } else {
+                "所选 $selected 张 PNG 已全部生成，可用单张「重新生成」或取消勾选后重新生成。"
+            }
+            return
+        }
+        val accounts = enabledMuseAccounts()
+        if (accounts.isEmpty() && apiKey.isBlank()) {
+            batchError = "还没有可用的生成通道：请到「设置 → Muse 账号」登录 Muse 账号（推荐），或在「设置 → API Key 备用通道」填写 API Key。"
+            return
+        }
+        batchError = null
+        batchPaused = false
+        batchCancelled = false
+        batchBlockedAccounts.clear()
+        batchRunning = true
+        batchTotal = targets.size
+        batchCompleted = 0
+        targets.forEach { i -> batchItems[i] = batchItems[i].copy(status = BatchItemStatus.QUEUED, error = null) }
+        batchJob = viewModelScope.launch {
+            var nextAccount = accounts.indexOfFirst { it.id == activeAccountId }.let { if (it < 0) 0 else it }
+            try {
+                for (idx in targets) {
+                    while (batchPaused && isActive) delay(300)
+                    if (!isActive || batchCancelled) break
+                    if (idx !in batchItems.indices) continue
+                    nextAccount = runBatchItem(idx, accounts, nextAccount, base)
+                    if (batchItems[idx].status == BatchItemStatus.DONE) {
+                        batchCompleted += 1
+                        saveBatchManifest(base)
+                    }
+                }
+            } catch (_: CancellationException) {
+                // cancelled by user
+            } finally {
+                batchRunning = false
+                batchPaused = false
+                batchCurrentPath = ""
+                batchAccountLabel = ""
+                batchItems.indices.forEach { i ->
+                    if (batchItems[i].status == BatchItemStatus.GENERATING) {
+                        batchItems[i] = batchItems[i].copy(
+                            status = if (batchItems[i].bitmap != null) BatchItemStatus.DONE else BatchItemStatus.QUEUED,
+                        )
+                    }
+                }
+                batchJob = null
+            }
+        }
+    }
+
+    fun toggleBatchPause() {
+        if (!batchRunning) return
+        batchPaused = !batchPaused
+        showToast(if (batchPaused) "已暂停：当前这一张完成后暂停后续任务" else "已继续逐张生成")
+    }
+
+    fun cancelBatch() = cancelBatchInternal(notify = true)
+
+    private fun cancelBatchInternal(notify: Boolean) {
+        if (!batchRunning && batchJob == null) return
+        batchCancelled = true
+        batchPaused = false
+        batchJob?.cancel()
+        batchJob = null
+        if (batchRunning) runCatching { MuseWebGenerator.cancel() }
+        batchRunning = false
+        batchCurrentPath = ""
+        batchAccountLabel = ""
+        batchItems.indices.forEach { i ->
+            val cur = batchItems[i]
+            if (cur.status == BatchItemStatus.GENERATING) {
+                batchItems[i] = cur.copy(
+                    status = if (cur.bitmap != null) BatchItemStatus.DONE else BatchItemStatus.QUEUED,
+                    error = null,
+                )
+            }
+        }
+        if (notify) showToast("已取消逐张生成（已完成的会保留）")
+    }
+
+    fun resetBatchDoneItems() {
+        if (anyGenerationBusy) {
+            showToast("正在生成中，请稍候…")
+            return
+        }
+        for (i in batchItems.indices) {
+            val cur = batchItems[i]
+            if (cur.selected && cur.status == BatchItemStatus.DONE) {
+                batchItems[i] = cur.copy(status = BatchItemStatus.QUEUED, error = null)
+            }
+        }
+        batchError = null
+        showToast("已把已完成的逐张生成重置为待生成（重新生成后会覆盖旧文件）")
+    }
+
+    fun retryBatchItem(index: Int) {
+        if (index !in batchItems.indices) return
+        if (anyGenerationBusy) {
+            showToast(if (batchRunning) "逐张生成进行中，请暂停或取消后再重试单张" else "正在生成中，请稍候…")
+            return
+        }
+        val base = basePackage ?: return
+        val accounts = enabledMuseAccounts()
+        if (accounts.isEmpty() && apiKey.isBlank()) {
+            batchError = "还没有可用的生成通道：请先登录 Muse 账号，或在设置里填写 API Key。"
+            return
+        }
+        batchError = null
+        batchCancelled = false
+        batchPaused = false
+        batchBlockedAccounts.clear()
+        batchRunning = true
+        batchTotal = 1
+        batchCompleted = 0
+        batchItems[index] = batchItems[index].copy(selected = true, status = BatchItemStatus.QUEUED, error = null)
+        batchJob = viewModelScope.launch {
+            val nextAccount = accounts.indexOfFirst { it.id == activeAccountId }.let { if (it < 0) 0 else it }
+            try {
+                runBatchItem(index, accounts, nextAccount, base)
+                if (batchItems[index].status == BatchItemStatus.DONE) {
+                    batchCompleted = 1
+                    saveBatchManifest(base)
+                }
+            } catch (_: CancellationException) {
+                if (index in batchItems.indices && batchItems[index].status == BatchItemStatus.GENERATING) {
+                    val cur = batchItems[index]
+                    batchItems[index] = cur.copy(status = if (cur.bitmap != null) BatchItemStatus.DONE else BatchItemStatus.QUEUED)
+                }
+            } finally {
+                batchRunning = false
+                batchPaused = false
+                batchCurrentPath = ""
+                batchAccountLabel = ""
+                batchJob = null
+            }
+        }
+    }
+
+    private suspend fun runBatchItem(
+        index: Int,
+        accounts: List<MuseAccount>,
+        startAccountIndex: Int,
+        base: SkinPackageInfo,
+    ): Int {
+        val item = batchItems[index]
+        batchItems[index] = item.copy(status = BatchItemStatus.GENERATING, error = null)
+        batchCurrentPath = item.path
+        val style = stylePrompt.ifBlank { MuseClient.buildStylePrompt(stylePresetId) }
+        val prompt = MuseClient.buildBatchAssetPrompt(style, item.path, item.role, item.width, item.height, imageModel)
+        val aspect = item.width.toFloat() / item.height.coerceAtLeast(1).toFloat()
+
+        if (accounts.isEmpty()) {
+            val sizeArg = when {
+                aspect > 1.25f -> "1536x1024"
+                aspect < 0.8f -> "1024x1536"
+                else -> "1024x1024"
+            }
+            val res: Result<Bitmap> = try {
+                val cfg = MuseApiConfig(apiKey, apiBaseUrl, imageModel.id)
+                val r = withContext(Dispatchers.IO) { MuseClient.generateWithApiKey(cfg, prompt, sizeArg) }
+                Result.success(r.bitmap)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Result.failure(Exception("API 通道生成失败：${e.message ?: e.javaClass.simpleName}"))
+            }
+            return if (res.isSuccess) {
+                finalizeBatchItem(index, item.path, res.getOrThrow(), "Meta API 备用通道 · ${imageModel.id}", base)
+                batchError = null
+                startAccountIndex
+            } else {
+                val msg = res.exceptionOrNull()?.message ?: "未知错误"
+                batchItems[index] = batchItems[index].copy(status = BatchItemStatus.ERROR, error = msg)
+                batchError = "${item.path}：$msg"
+                startAccountIndex
+            }
+        }
+
+        var lastErr = "未知错误"
+        val pos = startAccountIndex.coerceAtLeast(0)
+        val ordered = accounts.indices
+            .map { accounts[(pos + it) % accounts.size] }
+            .filter { it.id !in batchBlockedAccounts }
+            .ifEmpty { accounts.indices.map { accounts[(pos + it) % accounts.size] } }
+        var attempt = 0
+        while (attempt < ordered.size) {
+            if (batchCancelled) throw CancellationException("batch-cancelled")
+            val acc = ordered[attempt]
+            batchAccountLabel = acc.email.ifBlank { "待读取邮箱" }
+            val result: Result<Bitmap> = suspendCancellableCoroutine { cont ->
+                MuseWebGenerator.prepare(ctx)
+                MuseWebGenerator.generate(acc.cookies, prompt, imageModel) { r ->
+                    if (cont.isActive) cont.resume(r)
+                }
+                cont.invokeOnCancellation { MuseWebGenerator.cancel() }
+            }
+            if (result.isSuccess) {
+                val source = "Muse 账号会话 · ${acc.email.ifBlank { "待读取邮箱" }} · ${imageModel.id}"
+                finalizeBatchItem(index, item.path, result.getOrThrow(), source, base)
+                batchError = null
+                return (accounts.indexOf(acc) + 1) % accounts.size
+            }
+            val msg = result.exceptionOrNull()?.message ?: "未知错误"
+            if (msg.contains("已取消")) throw CancellationException(msg)
+            lastErr = msg
+            if (shouldRotateAccount(msg) && attempt < ordered.size - 1) {
+                batchBlockedAccounts.add(acc.id)
+                attempt += 1
+                batchError = "账号 ${acc.email.ifBlank { "待读取邮箱" }} 额度受限，正在切换下一个账号重试（$attempt/${ordered.size - 1}）…"
+                continue
+            }
+            break
+        }
+        val errText = "Muse 网页会话生成失败：$lastErr"
+        batchItems[index] = batchItems[index].copy(status = BatchItemStatus.ERROR, error = errText)
+        batchError = "${item.path}：$errText"
+        return startAccountIndex
+    }
+
+    private suspend fun finalizeBatchItem(
+        index: Int,
+        path: String,
+        raw: Bitmap,
+        source: String,
+        base: SkinPackageInfo,
+    ) {
+        val cur = batchItems[index]
+        val w = cur.width.coerceAtLeast(1)
+        val h = cur.height.coerceAtLeast(1)
+        val outPath: String
+        val thumb: Bitmap?
+        val saved = withContext(Dispatchers.IO) {
+            val fitted = SkinComposer.fitExact(raw, base.thumbnails[path], cur.role, w, h)
+            runCatching { raw.recycle() }
+            val dir = batchDir()
+            val safe = path.replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(48).ifBlank { "asset" }
+            val outFile = File(dir, "${index}_${Integer.toHexString(path.hashCode())}_${safe}.png")
+            FileOutputStream(outFile).use { out -> fitted.compress(Bitmap.CompressFormat.PNG, 100, out) }
+            val th = decodeThumbFile(outFile.absolutePath)
+            fitted.recycle()
+            outFile.absolutePath to th
+        }
+        outPath = saved.first
+        thumb = saved.second
+        batchItems[index] = cur.copy(
+            status = BatchItemStatus.DONE,
+            bitmap = thumb,
+            source = source,
+            error = null,
+            outFile = outPath,
+        )
+        saveBatchManifest(base)
+    }
+
     fun confirmConcept(id: String) {
         val idx = concepts.indexOfFirst { it.id == id }
         if (idx < 0) return
@@ -553,8 +1123,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val base = basePackage ?: run { composeError = "请先在第 1 步选择皮肤底包"; return }
         val confirmed = concepts.filter { it.confirmed }
         val preset = keycapPreset
-        if (confirmed.isEmpty() && preset == null) {
-            composeError = "请先在生成的预览图上点「确认」，或在上方选择一个内置键帽预设（可离线写入），再写入底包"
+        val perAssetFiles = batchItems
+            .filter { it.selected && it.status == BatchItemStatus.DONE && it.outFile.isNotBlank() && File(it.outFile).exists() }
+            .associate { it.path to it.outFile }
+        if (confirmed.isEmpty() && preset == null && perAssetFiles.isEmpty()) {
+            composeError = "请先在生成的预览图上点「确认」、完成「按底包逐张生成」，或在上方选择一个内置键帽预设（可离线写入），再写入底包"
             return
         }
         if (composing) return
@@ -581,6 +1154,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         outputDir = File(ctx.cacheDir, "skinmaker/out"),
                         outputName = outName,
                         keycapPreset = preset,
+                        perAssetFiles = perAssetFiles,
                     )
                 }
                 val extraNotes = ArrayList<String>(result.notes)

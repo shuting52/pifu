@@ -51,6 +51,8 @@ object SkinComposer {
         outputDir: File,
         outputName: String,
         keycapPreset: KeycapPreset? = null,
+        /** v0.1.5: per-PNG generated PNG files (entry path → saved exact W×H PNG path). */
+        perAssetFiles: Map<String, String> = emptyMap(),
     ): ComposeResult {
         val files = SkinPackageParser.readAllEntries(File(base.cachePath))
         val meta = base.entries.associateBy { it.path }
@@ -59,8 +61,15 @@ object SkinComposer {
         val outEntries = ArrayList<WindowsZipWriter.Entry>()
         val dirs = LinkedHashSet<String>()
         var skippedImages = 0
+        val skipDetails = ArrayList<String>()
+        fun skipNote(skipPath: String, reason: String) {
+            skippedImages += 1
+            if (skipDetails.size < 8) skipDetails.add("$skipPath（$reason）")
+        }
 
-        if (concept26 == null && concept9 == null) {
+        if (perAssetFiles.isNotEmpty()) {
+            notes.add("已使用逐张生成的 ${perAssetFiles.size} 张 PNG 精确 1:1 写回底包（其余未生成的 PNG 保持原样）。")
+        } else if (concept26 == null && concept9 == null) {
             if (keycapPreset != null) {
                 notes.add("没有已确认的 AI 预览图：已按内置键帽预设「${keycapPreset.name}」本地渲染全部图片（离线，无需登录 Muse）。")
             } else {
@@ -79,50 +88,71 @@ object SkinComposer {
             when (info?.kind ?: EntryKind.OTHER) {
                 EntryKind.IMAGE -> {
                     val role = info?.role ?: SkinPackageParser.classifyRole(path)
-                    val src: Bitmap?
-                    val srcLabel: String
-                    if (role == ImageRole.BACKGROUND || role == ImageRole.PREVIEW) {
-                        src = concept26 ?: concept9
-                        srcLabel = if (concept26 != null) "26键概念图 · 背景" else "9键概念图 · 背景"
-                    } else {
-                        val wide = info != null && info.height > 0 && info.width.toFloat() / info.height >= 1.35f
-                        src = if (wide) (concept26 ?: concept9) else (concept9 ?: concept26)
-                        srcLabel = if (wide) "26键概念图" else "9键概念图"
-                    }
-                    val usePreset = src == null && keycapPreset != null
-                    if (src == null && !usePreset) {
-                        notes.add("跳过 $path：没有可用概念图")
-                        skippedImages += 1
-                    } else {
-                        val original = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
-                        if (original == null) {
-                            notes.add("跳过 $path：原图无法解码")
-                            skippedImages += 1
+                    val perAssetFile = perAssetFiles[path]
+                    if (!perAssetFile.isNullOrBlank()) {
+                        val pf = File(perAssetFile)
+                        val w = if ((info?.width ?: 0) > 0) info!!.width else 0
+                        val h = if ((info?.height ?: 0) > 0) info!!.height else 0
+                        if (!pf.exists() || pf.length() <= 0L) {
+                            skipNote(path, "逐张生成文件不存在")
                         } else {
-                            val w = if ((info?.width ?: 0) > 0) info!!.width else original.width
-                            val h = if ((info?.height ?: 0) > 0) info!!.height else original.height
-                            val after = try {
-                                if (src != null) {
-                                    renderReplacement(original, src, role, w, h)
-                                } else {
-                                    renderPresetReplacement(original, keycapPreset!!, role, w, h)
-                                }
-                            } catch (_: Throwable) { null }
-                            if (after == null) {
-                                notes.add("跳过 $path：合成失败")
-                                skippedImages += 1
-                            } else {
-                                finalBytes = encodePng(after)
-                                records.add(
-                                    ReplaceRecord(
-                                        path = path, width = w, height = h, role = role,
-                                        before = thumb(original), after = thumb(after),
-                                        sourceLabel = if (src != null) srcLabel else "内置键帽 · ${keycapPreset?.name}",
-                                    )
-                                )
-                                after.recycle()
+                            // The saved per-asset PNG was already cover-cropped/masked to exact w×h RGBA.
+                            finalBytes = pf.readBytes()
+                            val perThumb = runCatching { thumbFile(pf.absolutePath) }.getOrNull()
+                            val beforeThumb = base.thumbnails[path]?.let { th ->
+                                runCatching { th.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
                             }
-                            original.recycle()
+                            records.add(
+                                ReplaceRecord(
+                                    path = path, width = w, height = h, role = role,
+                                    before = beforeThumb, after = perThumb,
+                                    sourceLabel = "逐张生成 · 精确 ${w}×${h}",
+                                )
+                            )
+                        }
+                    } else {
+                        val src: Bitmap?
+                        val srcLabel: String
+                        if (role == ImageRole.BACKGROUND || role == ImageRole.PREVIEW) {
+                            src = concept26 ?: concept9
+                            srcLabel = if (concept26 != null) "26键概念图 · 背景" else "9键概念图 · 背景"
+                        } else {
+                            val wide = info != null && info.height > 0 && info.width.toFloat() / info.height >= 1.35f
+                            src = if (wide) (concept26 ?: concept9) else (concept9 ?: concept26)
+                            srcLabel = if (wide) "26键概念图" else "9键概念图"
+                        }
+                        val usePreset = src == null && keycapPreset != null
+                        if (src == null && !usePreset) {
+                            skipNote(path, "没有可用概念图")
+                        } else {
+                            val original = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+                            if (original == null) {
+                                skipNote(path, "原图无法解码")
+                            } else {
+                                val w = if ((info?.width ?: 0) > 0) info!!.width else original.width
+                                val h = if ((info?.height ?: 0) > 0) info!!.height else original.height
+                                val after = try {
+                                    if (src != null) {
+                                        renderReplacement(original, src, role, w, h)
+                                    } else {
+                                        renderPresetReplacement(original, keycapPreset!!, role, w, h)
+                                    }
+                                } catch (_: Throwable) { null }
+                                if (after == null) {
+                                    skipNote(path, "合成失败")
+                                } else {
+                                    finalBytes = encodePng(after)
+                                    records.add(
+                                        ReplaceRecord(
+                                            path = path, width = w, height = h, role = role,
+                                            before = thumb(original), after = thumb(after),
+                                            sourceLabel = if (src != null) srcLabel else "内置键帽 · ${keycapPreset?.name}",
+                                        )
+                                    )
+                                    after.recycle()
+                                }
+                                original.recycle()
+                            }
                         }
                     }
                 }
@@ -173,6 +203,12 @@ object SkinComposer {
             WindowsZipWriter.write(out, zipEntries)
         }
         if (safeName != outputName) notes.add("输出文件名已规范为纯 ASCII：$safeName")
+        if (skippedImages > 0) {
+            notes.add(
+                if (skippedImages <= skipDetails.size) "跳过 ${skippedImages} 张 PNG：${skipDetails.joinToString("；")}"
+                else "共跳过 ${skippedImages} 张 PNG（原样保留）：${skipDetails.joinToString("；")} 等"
+            )
+        }
         return ComposeResult(
             filePath = outFile.absolutePath,
             fileName = safeName,
@@ -203,6 +239,42 @@ object SkinComposer {
             mask.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
             mask.isAntiAlias = true
             canvas.drawBitmap(original, null, Rect(0, 0, w, h), mask)
+        }
+        return out
+    }
+
+    /**
+     * v0.1.5: fit an arbitrary generated bitmap to exact w×h RGBA (cover-crop, then apply
+     * the original asset's alpha silhouette for non-background assets). Always returns a new
+     * ARGB_8888 bitmap; the source is not recycled.
+     */
+    fun fitExact(source: Bitmap, original: Bitmap?, role: ImageRole, w: Int, h: Int): Bitmap {
+        val outW = w.coerceAtLeast(1)
+        val outH = h.coerceAtLeast(1)
+        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG or Paint.ANTI_ALIAS_FLAG)
+        val sw = source.width.coerceAtLeast(1)
+        val sh = source.height.coerceAtLeast(1)
+        val dstAspect = outW.toFloat() / outH.toFloat()
+        val srcAspect = sw.toFloat() / sh.toFloat()
+        val srcRect: Rect
+        if (srcAspect > dstAspect) {
+            val cw = (sh * dstAspect).roundToInt().coerceIn(1, sw)
+            val left = (sw - cw) / 2
+            srcRect = Rect(left, 0, left + cw, sh)
+        } else {
+            val ch = (sw / dstAspect).roundToInt().coerceIn(1, sh)
+            val top = (sh - ch) / 2
+            srcRect = Rect(0, top, sw, top + ch)
+        }
+        canvas.drawBitmap(source, srcRect, RectF(0f, 0f, outW.toFloat(), outH.toFloat()), paint)
+        if (role != ImageRole.BACKGROUND && role != ImageRole.PREVIEW && original != null) {
+            val mask = Paint()
+            mask.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+            mask.isAntiAlias = true
+            mask.isFilterBitmap = true
+            canvas.drawBitmap(original, null, Rect(0, 0, outW, outH), mask)
         }
         return out
     }
@@ -250,6 +322,32 @@ object SkinComposer {
         val out = ByteArrayOutputStream()
         bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
         return out.toByteArray()
+    }
+
+    /** Memory-safe thumbnail decoded straight from a saved PNG file. */
+    private fun thumbFile(path: String): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= THUMB_MAX || bounds.outHeight / (sample * 2) >= THUMB_MAX) sample *= 2
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = BitmapFactory.decodeFile(path, opts) ?: return null
+        val dm = max(decoded.width, decoded.height)
+        if (dm > THUMB_MAX) {
+            val scale = THUMB_MAX.toFloat() / dm
+            val tw = (decoded.width * scale).roundToInt().coerceAtLeast(1)
+            val th = (decoded.height * scale).roundToInt().coerceAtLeast(1)
+            val scaled = runCatching { Bitmap.createScaledBitmap(decoded, tw, th, true) }.getOrNull()
+            if (scaled != null && scaled !== decoded) {
+                decoded.recycle()
+                return scaled
+            }
+        }
+        return decoded
     }
 
     private fun thumb(src: Bitmap): Bitmap? {

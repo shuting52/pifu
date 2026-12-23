@@ -64,6 +64,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
 import shuting.top.pifu.model.SoundRole
 import shuting.top.pifu.net.MuseWebGenerator
+import shuting.top.pifu.platform.MuseSessionCapture
 import shuting.top.pifu.ui.AccountDialogs
 import shuting.top.pifu.ui.AccountSheetOverlay
 import shuting.top.pifu.ui.BackdropHost
@@ -212,6 +213,18 @@ private fun AppRoot() {
         pendingSoundRole = null
         if (uri != null && role != null) vm.setCustomSound(role, uri)
     }
+    // v0.1.5: visible Muse live session returns the pulled latest generated image here.
+    val launchMuseSession = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == android.app.Activity.RESULT_OK) {
+            val bmp = MuseSessionCapture.pending
+            MuseSessionCapture.pending = null
+            if (bmp != null) vm.acceptMuseSessionCapture(bmp)
+        }
+    }
+    DisposableEffect(Unit) {
+        vm.museSessionLauncher = { intent -> runCatching { launchMuseSession.launch(intent) } }
+        onDispose { vm.museSessionLauncher = null }
+    }
 
     LaunchedEffect(vm.toast) {
         if (vm.toast != null) {
@@ -300,7 +313,9 @@ private fun AppRoot() {
         // v0.1.3: auto-popup LiquidGlass update dialog
         UpdateDialogOverlay(vm)
 
-        // Off-screen WebView host for the Muse web-session generator
+        // Off-screen 390×844 dp WebView host for the Muse web-session generator.
+        // v0.1.5: a real mobile viewport (not 1×1) so React visibility / getBoundingClientRect
+        // checks match a visible phone browser; placed off-screen so it never intercepts touches.
         val webState = MuseWebGenerator.uiState
         var webHosted by remember { mutableStateOf(false) }
         if (webState.running) webHosted = true
@@ -308,10 +323,13 @@ private fun AppRoot() {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .size(1.dp)
-                    .alpha(0.01f),
+                    .offset(x = (-2000).dp, y = (-2000).dp)
+                    .size(390.dp, 844.dp),
             ) {
-                AndroidView(factory = { MuseWebGenerator.attach(ctx) }, modifier = Modifier.size(1.dp))
+                AndroidView(
+                    factory = { MuseWebGenerator.attach(ctx) },
+                    modifier = Modifier.size(390.dp, 844.dp),
+                )
             }
         }
     }
