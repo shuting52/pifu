@@ -67,6 +67,7 @@ import shuting.top.pifu.net.MuseWebGenerator
 import shuting.top.pifu.ui.AccountDialogs
 import shuting.top.pifu.ui.AccountSheetOverlay
 import shuting.top.pifu.ui.BackdropHost
+import shuting.top.pifu.ui.BaseLightboxOverlay
 import shuting.top.pifu.ui.ExportTab
 import shuting.top.pifu.ui.GlassCard
 import shuting.top.pifu.ui.P
@@ -114,7 +115,7 @@ private fun CrashReportScreen(log: String, onDismiss: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF171033))
+            .background(Color(0xFFFFF8EC))
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -130,8 +131,8 @@ private fun CrashReportScreen(log: String, onDismiss: () -> Unit) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0x33000000), RoundedCornerShape(16.dp))
-                    .border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(16.dp))
+                    .background(Color(0xFFFFFDF8), RoundedCornerShape(16.dp))
+                    .border(1.dp, Color(0x331E2430), RoundedCornerShape(16.dp))
                     .verticalScroll(rememberScrollState())
                     .padding(12.dp),
             ) {
@@ -150,13 +151,13 @@ private fun CrashReportScreen(log: String, onDismiss: () -> Unit) {
                 modifier = Modifier
                     .weight(1f)
                     .height(46.dp)
-                    .background(Color(0xFF6FA8FF), RoundedCornerShape(50))
+                    .background(Color(0xFF2F7BFF), RoundedCornerShape(50))
                     .clickable { copied = CrashGuard.copyToClipboard(ctx, log) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = if (copied) "已复制 ✓ 发给我即可" else "复制报错日志",
-                    color = Color(0xFF10203C),
+                    color = Color.White,
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -165,8 +166,8 @@ private fun CrashReportScreen(log: String, onDismiss: () -> Unit) {
                 modifier = Modifier
                     .weight(1f)
                     .height(46.dp)
-                    .background(Color(0x33FFFFFF), RoundedCornerShape(50))
-                    .border(1.dp, Color(0x66FFFFFF), RoundedCornerShape(50))
+                    .background(Color(0xCCFFFFFF), RoundedCornerShape(50))
+                    .border(1.dp, Color(0x551E2430), RoundedCornerShape(50))
                     .clickable(onClick = onDismiss),
                 contentAlignment = Alignment.Center,
             ) {
@@ -272,8 +273,8 @@ private fun AppRoot() {
                     .statusBarsPadding()
                     .padding(top = 56.dp, start = 24.dp, end = 24.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(Color(0xE61A1438))
-                    .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(50))
+                    .background(Color(0xF5FFFDF8))
+                    .border(1.dp, Color(0x331E2430), RoundedCornerShape(50))
                     .padding(horizontal = 14.dp, vertical = 9.dp),
             ) {
                 Text(msg, style = T.Body.copy(color = P.Ink, fontSize = 12.5.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -283,6 +284,9 @@ private fun AppRoot() {
         // Account pool sheet overlay + dialogs
         AccountSheetOverlay(vm)
         AccountDialogs(vm)
+
+        // Real PNG thumbnail lightbox (base package parser gallery)
+        BaseLightboxOverlay(vm)
 
         // Off-screen WebView host for the Muse web-session generator
         val webState = MuseWebGenerator.uiState
@@ -307,12 +311,17 @@ private fun TopBar(vm: AppViewModel) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 16.dp, top = 8.dp, bottom = 6.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text("淑婷制作机", style = T.Title)
-            Text("LiquidGlass 输入法皮肤工坊 · v${vm.currentVersionName}", style = T.Caption)
+            Text("淑婷制作机", style = T.Title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                "LiquidGlass 输入法皮肤工坊 · v${vm.currentVersionName}",
+                style = T.Caption,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         Row(
             modifier = Modifier
@@ -348,7 +357,7 @@ private fun TopBar(vm: AppViewModel) {
 private fun LiquidDock(selected: Int, onSelect: (Int) -> Unit) {
     val items = listOf("工坊" to "✦", "音效" to "♪", "导出" to "⇪", "设置" to "⚙")
     GlassCard(
-        modifier = Modifier.padding(horizontal = 20.dp),
+        modifier = Modifier.padding(horizontal = 16.dp),
         shape = RoundedCornerShape(50),
         strong = true,
         contentPadding = PaddingValues(5.dp),

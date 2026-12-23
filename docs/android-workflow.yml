@@ -51,12 +51,15 @@ jobs:
         run: |
           mkdir -p build
           bash scripts/sign-release.sh app/build/outputs/apk/release/app-release.apk build/ime-skin-maker.apk
+          cp build/ime-skin-maker.apk "build/shuting-pifu-${GITHUB_REF_NAME}.apk"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ime-skin-maker-apk
-          path: build/ime-skin-maker.apk
+          name: shuting-pifu-apk
+          path: |
+            build/ime-skin-maker.apk
+            build/shuting-pifu-*.apk
 
       - name: Publish GitHub Release (tag builds)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -64,4 +67,5 @@ jobs:
         with:
           files: |
             build/ime-skin-maker.apk
+            build/shuting-pifu-*.apk
             version.json

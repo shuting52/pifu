@@ -47,7 +47,7 @@ fun AccountSheetOverlay(vm: AppViewModel) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x8A08051A))
+            .background(Color(0x66101A2E))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -60,8 +60,8 @@ fun AccountSheetOverlay(vm: AppViewModel) {
                 .fillMaxWidth()
                 .fillMaxHeight(0.88f)
                 .clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
-                .background(Color(0xF0181236))
-                .border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
+                .background(Color(0xF7FFFDF8))
+                .border(1.dp, Color(0xCCFFFFFF), RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -77,7 +77,7 @@ fun AccountSheetOverlay(vm: AppViewModel) {
                     .width(44.dp)
                     .height(4.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(Color(0x66FFFFFF)),
+                    .background(Color(0x331E2430)),
             )
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -107,10 +107,10 @@ fun AccountSheetOverlay(vm: AppViewModel) {
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Color(0x1FFFFFFF))
-                            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(20.dp))
-                            .padding(16.dp),
+                            .clip(RoundedCornerShape(Space.CardRadius))
+                            .background(Color(0x66FFFFFF))
+                            .border(1.dp, Color(0x99FFFFFF), RoundedCornerShape(Space.CardRadius))
+                            .padding(Space.CardPad),
                     ) {
                         Text("还没有登录任何 Muse 账号", style = T.CardTitle)
                         Spacer(Modifier.height(4.dp))
@@ -153,10 +153,10 @@ private fun AccountCard(vm: AppViewModel, acc: MuseAccount) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(if (active) Color(0x2EFFFFFF) else Color(0x1CFFFFFF))
-            .border(1.dp, if (active) P.Success.copy(alpha = 0.55f) else Color(0x38FFFFFF), RoundedCornerShape(22.dp))
-            .padding(12.dp),
+            .clip(RoundedCornerShape(Space.CardRadius))
+            .background(if (active) Color(0x8CFFFFFF) else Color(0x5CFFFFFF))
+            .border(1.dp, if (active) P.Success.copy(alpha = 0.55f) else Color(0x99FFFFFF), RoundedCornerShape(Space.CardRadius))
+            .padding(Space.CardPad),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -241,7 +241,7 @@ private fun AccountCard(vm: AppViewModel, acc: MuseAccount) {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(Space.InnerRadius))
                     .background(Color(0x24000000))
                     .padding(10.dp),
             ) {

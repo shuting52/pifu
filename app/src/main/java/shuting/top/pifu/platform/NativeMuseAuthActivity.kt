@@ -21,13 +21,22 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -38,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import org.json.JSONObject
 import shuting.top.pifu.net.MuseHttp
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -49,6 +59,16 @@ import kotlin.concurrent.thread
  *  - 登录成功后静默把 Cookie 快照存入账号池并自动返回
  *  - 重新登录指定账号时：清空 WebView 旧会话（干净会话）→ 尽量预填邮箱 →
  *    如果最终登录的是另一个邮箱，阻断保存并提示不一致
+ *
+ * v0.1.2 修复「已登录却不自动返回」：
+ *  - 只要任一已确认登录信号成立就存 Cookie + 邮箱探测 + 静默 finish()：
+ *    ① 页面出现可见聊天输入框 (textarea / contenteditable / placeholder 含 消息·Message·Ask)
+ *       且 URL 在 muse.ai 且不是 /login、/auth、/signin 等登录页；
+ *    ② 真实 200 OK 会话探测：/api/me、/api/auth/session、/api/profile 任一返回有效用户/邮箱 JSON；
+ *    ③ 登录后落到 muse.ai 非登录页且 Cookie 里存在 auth/session 类名字（稳定停留 6 秒后才生效；
+ *       绝不会在还停在登录页时自动关闭）。
+ *  - 保留「我已登录，返回」小胶囊作为 DOM 变化时的兜底。
+ *  - 悬浮按钮用 WindowInsets.statusBars ∪ displayCutout 留足顶部间距，不贴状态栏/挖孔。
  */
 class NativeMuseAuthActivity : ComponentActivity() {
     companion object {
@@ -66,6 +86,26 @@ class NativeMuseAuthActivity : ComponentActivity() {
     private var pageLoaded = false
     private var prefilled = false
     private var mismatchWarned = false
+    private var mismatchActive = false
+
+    // ---- JS probe state (logged-in detection)
+    @Volatile private var jsProbeSeen = false
+    @Volatile private var jsOnMuse = false
+    @Volatile private var jsLoginUrl = false
+    @Volatile private var jsEmailInput = false
+    @Volatile private var jsLoginCta = false
+    @Volatile private var jsComposer = false
+    private var pageSettledAt = 0L
+    private var lastLoggedInAt = 0L
+    private var lastApiProbeAt = 0L
+
+    private val composerFallback = Runnable {
+        if (finished.get() || !jsComposer) return@Runnable
+        if (expectedEmail.isNotBlank() || mismatchActive) return@Runnable
+        val cookie = AccountStore.snapshotCookies()
+        if (cookie.isBlank()) return@Runnable
+        finishWithAccount(capturedEmail.takeIf { it.isNotBlank() }?.also { handleEmail(it) } ?: "", cookie)
+    }
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -73,7 +113,7 @@ class NativeMuseAuthActivity : ComponentActivity() {
             webView?.evaluateJavascript("window.__pifuMuseProbe && window.__pifuMuseProbe()", null)
             if (!prefilled && expectedEmail.isNotBlank()) tryPrefillEmail()
             checkNow()
-            handler.postDelayed(this, 1800)
+            handler.postDelayed(this, 1200)
         }
     }
 
@@ -106,24 +146,50 @@ class NativeMuseAuthActivity : ComponentActivity() {
                 factory = { createWebView() },
                 modifier = Modifier.fillMaxSize(),
             )
-            // ONLY a discreet 36dp translucent floating × close pill in the top-right corner.
-            Box(
+            // Floating controls: discreet 「我已登录，返回」 pill + 36dp × close button.
+            // WindowInsets.statusBars ∪ displayCutout keeps them comfortably below the
+            // vivo status bar / punch-hole (never clipping battery/time icons).
+            Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = 8.dp, end = 10.dp)
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x55FFFFFF))
-                    .clickable { finish() },
-                contentAlignment = Alignment.Center,
+                    .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
+                    .padding(top = 14.dp, end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = "×",
-                    color = Color(0xE6FFFFFF),
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Light,
-                )
+                Box(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0x80000000))
+                        .border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50))
+                        .clickable { onManualReturn() }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "我已登录，返回",
+                        color = Color(0xF2FFFFFF),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x80000000))
+                        .border(1.dp, Color(0x40FFFFFF), CircleShape)
+                        .clickable { finish() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "×",
+                        color = Color(0xF2FFFFFF),
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Light,
+                    )
+                }
             }
         }
     }
@@ -157,6 +223,11 @@ class NativeMuseAuthActivity : ComponentActivity() {
             fun onNextAction(action: String) {
                 handler.post { if (action.isNotBlank()) nextAction = action.trim().take(200) }
             }
+
+            @JavascriptInterface
+            fun onProbeState(json: String) {
+                handler.post { handleProbeState(json) }
+            }
         }, "PifuMuseAuth")
 
         wv.webChromeClient = WebChromeClient()
@@ -169,7 +240,7 @@ class NativeMuseAuthActivity : ComponentActivity() {
                 super.onPageFinished(view, url)
                 pageLoaded = true
                 if (view != null) view.evaluateJavascript(SPY_JS, null)
-                if (url != null && isMuseUrl(url)) handler.postDelayed({ checkNow() }, 800)
+                if (url != null && isMuseUrl(url)) handler.postDelayed({ checkNow() }, 700)
             }
         }
         webView = wv
@@ -229,6 +300,9 @@ class NativeMuseAuthActivity : ComponentActivity() {
     }
 
     private fun warnMismatch(other: String) {
+        if (expectedEmail.isNotBlank() && !other.equals(expectedEmail, ignoreCase = true)) {
+            mismatchActive = true
+        }
         if (mismatchWarned) return
         mismatchWarned = true
         Toast.makeText(
@@ -239,31 +313,102 @@ class NativeMuseAuthActivity : ComponentActivity() {
         handler.postDelayed({ mismatchWarned = false }, 6000)
     }
 
-    private fun checkNow() {
-        if (finished.get() || checking.get()) return
-        val cookie = AccountStore.snapshotCookies()
-        if (cookie.isBlank()) return
-        checking.set(true)
-        thread(name = "pifu-muse-auth-check") {
-            val probe = MuseHttp.fetchMe(cookie)
-            handler.post {
-                checking.set(false)
-                if (!finished.get()) handleProbe(probe.status, probe.ok && MuseHttp.hasVerifiedUser(probe.body), MuseHttp.extractEmailDeep(probe.body), cookie)
+    private fun handleProbeState(json: String) {
+        val o = runCatching { JSONObject(json) }.getOrNull() ?: return
+        jsProbeSeen = true
+        jsOnMuse = o.optBoolean("onMuse", false)
+        jsLoginUrl = o.optBoolean("loginUrl", false)
+        jsEmailInput = o.optBoolean("emailInput", false)
+        jsLoginCta = o.optBoolean("loginCta", false)
+        val composerNow = o.optBoolean("composer", false) && jsOnMuse && !jsLoginUrl && !jsEmailInput && !jsLoginCta
+        val wasComposer = jsComposer
+        jsComposer = composerNow
+        val now = System.currentTimeMillis()
+        if (composerNow) {
+            if (lastLoggedInAt == 0L) lastLoggedInAt = now
+            if (!wasComposer) {
+                // Fast direct finish for a fresh login if the API email probe is slow.
+                handler.removeCallbacks(composerFallback)
+                handler.postDelayed(composerFallback, 2600L)
+                checkNow()
             }
+        } else {
+            lastLoggedInAt = 0L
+            handler.removeCallbacks(composerFallback)
+        }
+        if (jsOnMuse && !jsLoginUrl && !jsEmailInput && !jsLoginCta) {
+            if (pageSettledAt == 0L) pageSettledAt = now
+        } else {
+            pageSettledAt = 0L
         }
     }
 
-    private fun handleProbe(status: Int, verified: Boolean, probeEmailRaw: String?, cookie: String) {
-        val probeEmail = probeEmailRaw?.takeIf { MuseHttp.isValidUserEmail(it) }
-        if (probeEmail != null) handleEmail(probeEmail)
-        if (!(status in 200..299 && (verified || probeEmail != null))) return
-        val email = probeEmail ?: capturedEmail.takeIf { it.isNotBlank() } ?: expectedEmail.takeIf { it.isNotBlank() && capturedEmail.isNotBlank() }
-        if (email == null) return
-        if (expectedEmail.isNotBlank() && !email.equals(expectedEmail, ignoreCase = true)) {
-            warnMismatch(email)
+    private fun onManualReturn() {
+        val cookie = AccountStore.snapshotCookies()
+        if (cookie.isBlank()) {
+            Toast.makeText(this, "还没有检测到登录 Cookie，请先在页面里完成 Muse 登录", Toast.LENGTH_SHORT).show()
             return
         }
-        finishWithAccount(email, cookie)
+        checkNow(manual = true)
+    }
+
+    private fun hasAuthCookie(cookie: String): Boolean {
+        val authHints = listOf("session", "token", "auth", "jwt", "sb-", "supabase", "refresh", "access", "uid", "user_id", "userid", "login")
+        val ignores = listOf("_ga", "_gid", "_gat", "__cf_bm", "cf_clearance", "next_locale", "_gcl_")
+        return cookie.split(";").any { piece ->
+            val eq = piece.indexOf('=')
+            if (eq <= 0) return@any false
+            val name = piece.substring(0, eq).trim()
+            val value = piece.substring(eq + 1).trim()
+            if (name.isEmpty() || value.isEmpty() || value == "deleted" || value == "null" || value == "undefined") return@any false
+            val low = name.lowercase()
+            authHints.any { low.contains(it) } && ignores.none { low.contains(it) }
+        }
+    }
+
+    private fun checkNow(manual: Boolean = false) {
+        if (finished.get() || checking.get()) return
+        val cookie = AccountStore.snapshotCookies()
+        if (cookie.isBlank()) {
+            if (manual) Toast.makeText(this, "还没有检测到登录 Cookie，请先在页面里完成 Muse 登录", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val now = System.currentTimeMillis()
+        val composerSignal = jsComposer
+        val cookieAuth = hasAuthCookie(cookie)
+        val settledMs = if (pageSettledAt > 0L) now - pageSettledAt else 0L
+        // Only after the page has settled on a real muse.ai non-login page (≥6s) — never on the login screen.
+        val cookieFallback = cookieAuth && pageSettledAt > 0L && settledMs >= 6000L
+        val manualSignal = manual && cookieAuth
+        val fastSignal = composerSignal || cookieFallback || manualSignal
+        if (!fastSignal && now - lastApiProbeAt < 4500L) return
+        lastApiProbeAt = now
+        checking.set(true)
+        thread(name = "pifu-muse-auth-check") {
+            val probe = MuseHttp.probeSession(cookie)
+            handler.post {
+                checking.set(false)
+                if (finished.get()) return@post
+                val probeEmail = MuseHttp.extractEmailDeep(probe.body)?.takeIf { MuseHttp.isValidUserEmail(it) }
+                if (probeEmail != null) handleEmail(probeEmail)
+                val verified = probe.ok && (MuseHttp.hasVerifiedUser(probe.body) || probeEmail != null)
+                val confirmed = verified || composerSignal || cookieFallback || manualSignal
+                if (!confirmed) {
+                    if (manual) Toast.makeText(this, "还没有检测到已登录的 Muse 会话，请先在页面里完成登录", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                val knownEmail = probeEmail ?: capturedEmail.takeIf { it.isNotBlank() }
+                if (expectedEmail.isNotBlank() && knownEmail != null && !knownEmail.equals(expectedEmail, ignoreCase = true)) {
+                    warnMismatch(knownEmail)
+                    return@post
+                }
+                // Strict email-locked relogin: wait for real email evidence unless the user tapped 「我已登录，返回」。
+                if (expectedEmail.isNotBlank() && knownEmail == null && !manual) return@post
+                if (mismatchActive) return@post
+                val resolved = knownEmail ?: expectedEmail.takeIf { it.isNotBlank() } ?: ""
+                finishWithAccount(resolved, cookie)
+            }
+        }
     }
 
     private fun finishWithAccount(email: String, cookie: String) {
@@ -274,9 +419,10 @@ class NativeMuseAuthActivity : ComponentActivity() {
             return
         }
         val result = AccountStore.upsertAccount(applicationContext, email, finalCookie, nextAction)
+        val label = email.ifBlank { "待读取邮箱" }
         Toast.makeText(
             this,
-            if (result.updatedExisting) "已更新账号：$email" else "登录成功：$email",
+            if (result.updatedExisting) "已更新账号：$label" else "登录成功：$label",
             Toast.LENGTH_SHORT,
         ).show()
         handler.postDelayed({ if (!isFinishing) finish() }, 350)
@@ -291,10 +437,12 @@ class NativeMuseAuthActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         handler.removeCallbacks(ticker)
+        handler.removeCallbacks(composerFallback)
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(ticker)
+        handler.removeCallbacks(composerFallback)
         runCatching { webView?.destroy() }
         webView = null
         super.onDestroy()
@@ -317,6 +465,16 @@ class NativeMuseAuthActivity : ComponentActivity() {
                 if (!m) return;
                 for (var i = 0; i < m.length && i < 8; i++) { if (!bad.test(m[i])) { report(m[i]); break; } }
               } catch(e){}
+            }
+            function visible(el){
+              try {
+                if (!el || el.disabled) return false;
+                var r = el.getBoundingClientRect();
+                if (r.width <= 0 || r.height <= 0) return false;
+                var st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+                if (st && (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0')) return false;
+                return true;
+              } catch(e){ return false; }
             }
             try {
               var orig = window.fetch;
@@ -356,6 +514,34 @@ class NativeMuseAuthActivity : ComponentActivity() {
                 if (window.__pifuNextAction && window.PifuMuseAuth) window.PifuMuseAuth.onNextAction(window.__pifuNextAction);
                 fetch('/api/me', {credentials:'include', headers:{'accept':'application/json'}}).then(function(r){ return r.text(); }).then(scan).catch(function(){});
                 fetch('/api/profile', {credentials:'include', headers:{'accept':'application/json'}}).then(function(r){ return r.text(); }).then(scan).catch(function(){});
+                // ---- v0.1.2 logged-in state probe
+                var state = {url: location.href, host: location.hostname || '', path: location.pathname || '', onMuse: false, loginUrl: false, emailInput: false, loginCta: false, composer: false};
+                try {
+                  var host = (location.hostname || '').toLowerCase();
+                  state.onMuse = /(^|\.)muse\.ai$/.test(host) && !/^auth\./.test(host);
+                  var pth = (location.pathname || '') + (location.search || '');
+                  state.loginUrl = /\/(login|signin|sign-in|signup|sign-up|auth|register|verify|otp)(\/|$|\?)/i.test(pth) || /^auth\./i.test(host);
+                  var emailInputs = document.querySelectorAll('input[type="email"], input[name*="email" i], input[id*="email" i], input[autocomplete="email"]');
+                  for (var ei = 0; ei < emailInputs.length; ei++) { if (visible(emailInputs[ei])) { state.emailInput = true; break; } }
+                  var btns = document.querySelectorAll('button, a, [role="button"]');
+                  for (var bi = 0; bi < btns.length && bi < 120; bi++) {
+                    var bt = (btns[bi].innerText || btns[bi].getAttribute('aria-label') || '').trim();
+                    if (bt.length > 0 && bt.length < 30 && /^(log ?in|sign ?in|sign ?up|get started|登录|登入|注册|登錄)$/i.test(bt) && visible(btns[bi])) { state.loginCta = true; break; }
+                  }
+                  var comp = document.querySelectorAll('textarea, [contenteditable="true"], input[type="text"], input[type="search"], input:not([type])');
+                  for (var ci = 0; ci < comp.length; ci++) {
+                    var el = comp[ci];
+                    if (!visible(el)) continue;
+                    var tag = (el.tagName || '').toUpperCase();
+                    var isCE = el.getAttribute && el.getAttribute('contenteditable') === 'true';
+                    var ph = (el.getAttribute('placeholder') || el.getAttribute('aria-label') || el.getAttribute('data-placeholder') || '') + ' ' + (el.getAttribute('data-testid') || '');
+                    if (tag === 'TEXTAREA' || isCE || tag === 'INPUT') {
+                      if (/消息|message|ask|发送|输入|说点什么|anything/i.test(ph)) { state.composer = true; break; }
+                      if ((tag === 'TEXTAREA' || isCE) && !state.loginUrl && !state.emailInput && !state.loginCta) { state.composer = true; break; }
+                    }
+                  }
+                } catch(e){}
+                try { if (window.PifuMuseAuth && window.PifuMuseAuth.onProbeState) window.PifuMuseAuth.onProbeState(JSON.stringify(state)); } catch(e){}
               } catch(e){}
             };
             window.__pifuMuseProbe();

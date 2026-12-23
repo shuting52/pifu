@@ -98,7 +98,13 @@ object AccountStore {
         val accounts = loadAccounts(ctx)
         val cleanEmail = email.trim()
         val norm = normalizeEmail(cleanEmail)
-        val existingIdx = accounts.indexOfFirst { norm.isNotEmpty() && normalizeEmail(it.email) == norm }
+        // v0.1.2: when the email could not be read yet (「待读取邮箱」), update the existing
+        // email-less entry in place instead of piling up duplicates on every login.
+        val existingIdx = if (norm.isNotEmpty()) {
+            accounts.indexOfFirst { normalizeEmail(it.email) == norm }
+        } else {
+            accounts.indexOfFirst { it.email.isBlank() }
+        }
         val now = System.currentTimeMillis()
         val account: MuseAccount
         val updated: Boolean

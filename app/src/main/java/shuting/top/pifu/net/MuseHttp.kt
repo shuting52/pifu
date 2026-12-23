@@ -351,6 +351,33 @@ object MuseHttp {
         return fetch("$ORIGIN/api/me", cookieHeader = cookie, extraHeaders = mapOf("Accept" to "application/json"))
     }
 
+    data class SessionProbe(
+        val ok: Boolean,
+        val status: Int,
+        val body: String,
+        val endpoint: String,
+        val error: String = "",
+    )
+
+    /**
+     * v0.1.2: real session check across /api/me, /api/auth/session and /api/profile.
+     * Any 200 OK whose JSON (or body) carries a valid user / email / session counts as logged in.
+     * Anonymous responses (e.g. NextAuth `{}`) are NOT treated as logged in.
+     */
+    fun probeSession(cookie: String): SessionProbe {
+        if (cookie.isBlank()) return SessionProbe(false, 0, "", "", "没有 Cookie")
+        val endpoints = listOf("/api/me", "/api/auth/session", "/api/profile")
+        var last = SessionProbe(false, 0, "", endpoints.first(), "无响应")
+        for (ep in endpoints) {
+            val r = fetch("$ORIGIN$ep", cookieHeader = cookie, extraHeaders = mapOf("Accept" to "application/json"))
+            val email = extractEmailDeep(r.body)
+            val verified = r.status in 200..299 && (hasVerifiedUser(r.body) || (email != null && isValidUserEmail(email)))
+            if (verified) return SessionProbe(true, r.status, r.body, ep)
+            last = SessionProbe(false, r.status, r.body, ep, r.error)
+        }
+        return last
+    }
+
     // ------------------------------------------------------------ Session / quota
 
     private data class QuotaFields(

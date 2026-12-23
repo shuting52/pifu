@@ -43,13 +43,28 @@ data class SkinPackageInfo(
     val infoMap: Map<String, String>,
     val infoHasBom: Boolean,
     val totalBytes: Long,
+    /** path → real decoded thumbnail (bounded inSampleSize, ARGB_8888, alpha kept). */
+    val thumbnails: Map<String, Bitmap> = emptyMap(),
 ) {
     val imageEntries: List<SkinEntry> get() = entries.filter { it.kind == EntryKind.IMAGE }
     val configEntries: List<SkinEntry> get() = entries.filter { it.kind == EntryKind.CONFIG }
     val audioEntries: List<SkinEntry> get() = entries.filter { it.kind == EntryKind.AUDIO }
     val otherEntries: List<SkinEntry> get() = entries.filter { it.kind == EntryKind.OTHER }
     val originalName: String get() = infoMap["Name"].orEmpty()
+    val pngEntries: List<SkinEntry> get() = imageEntries.filter { it.ext == "png" }
+    val demoEntry: SkinEntry?
+        get() = imageEntries.firstOrNull { it.path.substringAfterLast('/').equals("demo.png", ignoreCase = true) }
+            ?: imageEntries.firstOrNull { it.role == ImageRole.PREVIEW }
 }
+
+/** Full-screen in-app lightbox item for a real PNG thumbnail from the base package. */
+data class BaseThumbView(
+    val path: String,
+    val width: Int,
+    val height: Int,
+    val sizeBytes: Long,
+    val bitmap: Bitmap,
+)
 
 data class ReplaceRecord(
     val path: String,

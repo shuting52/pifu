@@ -37,8 +37,8 @@ fun ExportTab(vm: AppViewModel, onPickTree: () -> Unit, onGoWorkshop: () -> Unit
     val ctx = LocalContext.current
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(start = Space.OuterH, end = Space.OuterH, top = 6.dp, bottom = Space.BottomPad),
+        verticalArrangement = Arrangement.spacedBy(Space.CardGap),
     ) {
         item { TargetCard(vm, ctx) }
         item { DestinationCard(vm, onPickTree) }
@@ -52,7 +52,7 @@ fun ExportTab(vm: AppViewModel, onPickTree: () -> Unit, onGoWorkshop: () -> Unit
 private fun TargetCard(vm: AppViewModel, ctx: android.content.Context) {
     val target = ImeApplier.targetOf(vm.targetKey)
     val detected = remember(vm.targetKey, vm.accounts.size) { ImeApplier.detect(ctx, target) }
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
         Text("目标输入法", style = T.CardTitle)
         Text("选择要应用的输入法：会按每种输入法自己的皮肤包扩展名打包，并尝试直接唤起导入。", style = T.Caption)
         Spacer(Modifier.height(10.dp))
@@ -102,7 +102,7 @@ private fun formatStamp(ms: Long): String = SimpleDateFormat("MM-dd HH:mm", Loca
 @Composable
 private fun DestinationCard(vm: AppViewModel, onPickTree: () -> Unit) {
     val ctx = LocalContext.current
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
         Text("保存位置", style = T.CardTitle)
         Text("默认保存到公共目录「下载/灵镜皮肤/」（Android 10+ 零存储权限）。也可以一次性授权输入法的皮肤文件夹，之后每次导出直接写入，无需分享。", style = T.Caption)
         Spacer(Modifier.height(10.dp))
@@ -118,7 +118,7 @@ private fun DestinationCard(vm: AppViewModel, onPickTree: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             GlassButton(
-                text = if (vm.treeUri != null) "更换目标文件夹" else "选择目标输入法文件夹（一次授权）",
+                text = if (vm.treeUri != null) "更换目标文件夹" else "选择输入法文件夹（授权一次）",
                 onClick = onPickTree,
                 modifier = Modifier.weight(1f),
                 height = 40.dp,
@@ -133,7 +133,7 @@ private fun DestinationCard(vm: AppViewModel, onPickTree: () -> Unit) {
 @Composable
 private fun ExportActionCard(vm: AppViewModel, onGoWorkshop: () -> Unit) {
     val target = ImeApplier.targetOf(vm.targetKey)
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
         Text("导出", style = T.CardTitle)
         Text("输出文件名会自动规范成纯 ASCII（兼容 Windows 打包工具与输入法读取）。", style = T.Caption)
         Spacer(Modifier.height(10.dp))
@@ -157,21 +157,23 @@ private fun ExportActionCard(vm: AppViewModel, onGoWorkshop: () -> Unit) {
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             GlassButton(
-                text = if (vm.exporting) "正在保存…" else "保存皮肤包",
+                text = if (vm.exporting) "正在保存…" else "仅保存皮肤包",
                 onClick = { vm.doExport(false) },
                 modifier = Modifier.weight(1f),
                 enabled = !vm.exporting,
                 height = 44.dp,
             )
             GlassButton(
-                text = if (vm.exporting) "正在导出…" else "保存并应用到${target.label}",
+                text = if (vm.exporting) "正在导出…" else "保存并应用",
                 onClick = { vm.doExport(true) },
-                modifier = Modifier.weight(1.25f),
+                modifier = Modifier.weight(1f),
                 primary = true,
                 enabled = !vm.exporting,
                 height = 44.dp,
             )
         }
+        Spacer(Modifier.height(6.dp))
+        Text("应用目标：${target.label}（.${target.ext}）· 会尝试直接唤起该输入法导入", style = T.Tiny, maxLines = 2, overflow = TextOverflow.Ellipsis)
         vm.exportMessage?.let {
             Spacer(Modifier.height(9.dp))
             NoticeBanner(it, tone = vm.exportMessageTone)
@@ -181,7 +183,7 @@ private fun ExportActionCard(vm: AppViewModel, onGoWorkshop: () -> Unit) {
 
 @Composable
 private fun HistoryCard(vm: AppViewModel) {
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("导出历史", style = T.CardTitle)
@@ -219,9 +221,9 @@ private fun HistoryRow(vm: AppViewModel, rec: ExportRecord) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0x1AFFFFFF))
-            .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(Space.InnerRadius))
+            .background(Color(0x66FFFFFF))
+            .border(1.dp, Color(0xCCFFFFFF), RoundedCornerShape(Space.InnerRadius))
             .padding(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

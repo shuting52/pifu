@@ -37,8 +37,8 @@ import shuting.top.pifu.skin.SoundStudio
 fun SoundTab(vm: AppViewModel, onPickCustomSound: (SoundRole) -> Unit) {
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(start = Space.OuterH, end = Space.OuterH, top = 6.dp, bottom = Space.BottomPad),
+        verticalArrangement = Arrangement.spacedBy(Space.CardGap),
     ) {
         item { SoundHero(vm) }
         item { PresetPacksCard(vm) }
@@ -52,8 +52,8 @@ fun SoundTab(vm: AppViewModel, onPickCustomSound: (SoundRole) -> Unit) {
 @Composable
 private fun SoundHero(vm: AppViewModel) {
     val preset = SoundPreset.entries.firstOrNull { it.id == vm.stylePresetId } ?: SoundPreset.LIQUID_GLASS
-    GlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), strong = true, contentPadding = PaddingValues(18.dp)) {
-        Text("音效工作室", style = T.CardTitle.copy(fontSize = 16.sp))
+    GlassCard(modifier = Modifier.fillMaxWidth(), strong = true, contentPadding = PaddingValues(Space.CardPad)) {
+        Text("音效工作室", style = T.CardTitle)
         Text(
             "5 套内置音效全部在设备端合成真实 PCM（44.1kHz 单声道），一键试听、按主题随机生成、还支持上传自定义音效。",
             style = T.Caption,
@@ -62,7 +62,7 @@ private fun SoundHero(vm: AppViewModel) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             PillBadge("当前风格 · ${preset.label}", tint = P.Aqua, bg = P.Aqua.copy(alpha = 0.14f))
             Spacer(Modifier.width(8.dp))
-            Text("写入底包时映射到 aj / ajkg / ajsc / ajhc", style = T.Tiny)
+            Text("写入底包时映射到 aj / ajkg / ajsc / ajhc", style = T.Tiny, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -73,7 +73,7 @@ private fun PresetPacksCard(vm: AppViewModel) {
     val selectedPreset = SoundPreset.entries.firstOrNull { preset ->
         allChoices.all { it is SoundChoice.Preset && it.preset == preset }
     }
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
         Text("内置音效包", style = T.CardTitle)
         Text("点每个角色试听；「选用」会把 4 个按键槽位都换成这套音效。", style = T.Caption)
         Spacer(Modifier.height(10.dp))
@@ -83,9 +83,9 @@ private fun PresetPacksCard(vm: AppViewModel) {
                 Modifier
                     .fillMaxWidth()
                     .padding(bottom = 8.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(if (selected) P.Aqua.copy(alpha = 0.12f) else Color(0x1AFFFFFF))
-                    .border(1.dp, if (selected) P.Aqua.copy(alpha = 0.65f) else Color(0x33FFFFFF), RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(Space.InnerRadius))
+                    .background(if (selected) P.Aqua.copy(alpha = 0.14f) else Color(0x66FFFFFF))
+                    .border(1.dp, if (selected) P.Aqua.copy(alpha = 0.65f) else Color(0xCCFFFFFF), RoundedCornerShape(Space.InnerRadius))
                     .padding(11.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -98,14 +98,16 @@ private fun PresetPacksCard(vm: AppViewModel) {
                     SoftButton(text = if (selected) "已选用" else "选用", onClick = { vm.applyPresetToAll(preset) }, height = 30.dp)
                 }
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    SoundRole.entries.forEach { role ->
-                        SoftButton(
-                            text = "▶ ${role.label}",
-                            onClick = { vm.auditionPreset(preset, role) },
-                            modifier = Modifier.weight(1f),
-                            height = 30.dp,
-                        )
+                SoundRole.entries.chunked(2).forEach { rowRoles ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 5.dp)) {
+                        rowRoles.forEach { role ->
+                            SoftButton(
+                                text = "▶ ${role.label}",
+                                onClick = { vm.auditionPreset(preset, role) },
+                                modifier = Modifier.weight(1f),
+                                height = 32.dp,
+                            )
+                        }
                     }
                 }
             }
@@ -117,7 +119,7 @@ private fun PresetPacksCard(vm: AppViewModel) {
 private fun RandomCard(vm: AppViewModel) {
     val preset = SoundPreset.entries.firstOrNull { it.id == vm.stylePresetId } ?: SoundPreset.LIQUID_GLASS
     var seedText by remember { mutableStateOf("") }
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
         Text("按主题随机生成", style = T.CardTitle)
         Text(
             "以当前风格「${preset.label}」为基底，随机变化音高、衰减与明亮度，生成 4 个各不相同但同属一套的音效，并直接应用到 4 个槽位。",
@@ -142,14 +144,16 @@ private fun RandomCard(vm: AppViewModel) {
             Spacer(Modifier.height(8.dp))
             NoticeBanner("已生成随机音效 · 种子 $seed（同一个种子可复现同一套音效）", tone = 1)
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                SoundRole.entries.forEach { role ->
-                    SoftButton(
-                        text = "▶ ${role.label}",
-                        onClick = { vm.auditionRole(role) },
-                        modifier = Modifier.weight(1f),
-                        height = 30.dp,
-                    )
+            SoundRole.entries.chunked(2).forEach { rowRoles ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 5.dp)) {
+                    rowRoles.forEach { role ->
+                        SoftButton(
+                            text = "▶ ${role.label}",
+                            onClick = { vm.auditionRole(role) },
+                            modifier = Modifier.weight(1f),
+                            height = 32.dp,
+                        )
+                    }
                 }
             }
         }
@@ -158,7 +162,7 @@ private fun RandomCard(vm: AppViewModel) {
 
 @Composable
 private fun CustomCard(vm: AppViewModel, onPickCustomSound: (SoundRole) -> Unit) {
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
         Text("上传自定义音效", style = T.CardTitle)
         Text(
             "支持 PCM WAV / AIFF（自动混合单声道并重采样到 44.1kHz，最长 3 秒）。MP3 / M4A / OGG / FLAC 无法在设备端解码，会明确提示而不是静默失败。",
@@ -173,9 +177,9 @@ private fun CustomCard(vm: AppViewModel, onPickCustomSound: (SoundRole) -> Unit)
                 Modifier
                     .fillMaxWidth()
                     .padding(bottom = 8.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0x1AFFFFFF))
-                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(Space.InnerRadius))
+                    .background(Color(0x66FFFFFF))
+                    .border(1.dp, Color(0xCCFFFFFF), RoundedCornerShape(Space.InnerRadius))
                     .padding(10.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -211,7 +215,7 @@ private fun CustomCard(vm: AppViewModel, onPickCustomSound: (SoundRole) -> Unit)
 
 @Composable
 private fun CurrentSlotsCard(vm: AppViewModel) {
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("当前 4 个槽位（将写入底包）", style = T.CardTitle)

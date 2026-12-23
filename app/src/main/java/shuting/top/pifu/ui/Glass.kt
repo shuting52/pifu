@@ -187,7 +187,11 @@ private fun boxBlurArgb(pixels: IntArray, w: Int, h: Int, radius: Int, passes: I
     }
 }
 
-/** Rich dusk-aurora (0) or warm desert dunes (1) backdrop with soft glows. */
+/**
+ * v0.1.2 bright backdrops (both luminous, zero murky dark shadows):
+ *  - 0 = 明亮晴空沙丘（默认）: soft morning sky blue + sunlit warm ivory-gold dunes
+ *  - 1 = 柔光极光（浅彩）: pastel mint/lavender/peach aurora over pearl white
+ */
 @Composable
 fun LiquidBackdrop(style: Int, modifier: Modifier = Modifier) {
     Canvas(modifier.fillMaxSize()) {
@@ -201,109 +205,136 @@ private fun DrawScope.drawLiquidBackdrop(style: Int) {
     val h = size.height
     if (w <= 0f || h <= 0f) return
     if (style == 1) {
+        // 柔光极光（浅彩）—— pearl white base with airy pastel aurora
         drawRect(
             Brush.verticalGradient(
-                0f to Color(0xFF2A123C),
-                0.38f to Color(0xFF6E2853),
-                0.68f to Color(0xFFC9654A),
-                0.88f to Color(0xFFF2A35F),
-                1f to Color(0xFFF7CF96),
+                0f to Color(0xFFE9F7FF),
+                0.30f to Color(0xFFEDF2FF),
+                0.58f to Color(0xFFF8EDFF),
+                0.82f to Color(0xFFFFF1E4),
+                1f to Color(0xFFFFFAEF),
             )
         )
-        // warm sun glow
         drawCircle(
             Brush.radialGradient(
-                0f to Color(0xCCFFE2A8),
-                0.35f to Color(0x66FFB56B),
-                1f to Color(0x00FFB56B),
+                0f to Color(0x99A8ECFF), 0.45f to Color(0x556FDCFF), 1f to Color(0x006FDCFF),
             ),
-            radius = w * 0.62f,
-            center = Offset(w * 0.78f, h * 0.30f),
-        )
-        // dune silhouettes
-        val d1 = Path().apply {
-            moveTo(0f, h * 0.72f)
-            cubicTo(w * 0.25f, h * 0.64f, w * 0.45f, h * 0.80f, w * 0.68f, h * 0.74f)
-            cubicTo(w * 0.82f, h * 0.70f, w * 0.93f, h * 0.76f, w, h * 0.72f)
-            lineTo(w, h); lineTo(0f, h); close()
-        }
-        drawPath(d1, Brush.verticalGradient(listOf(Color(0xAA5B1E3E), Color(0xCC2A0F2E))))
-        val d2 = Path().apply {
-            moveTo(0f, h * 0.84f)
-            cubicTo(w * 0.3f, h * 0.77f, w * 0.55f, h * 0.92f, w, h * 0.82f)
-            lineTo(w, h); lineTo(0f, h); close()
-        }
-        drawPath(d2, Color(0xCC1E0B28))
-    } else {
-        drawRect(
-            Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFF100B2E), Color(0xFF2A175E), Color(0xFF5B2483),
-                    Color(0xFFA43C7D), Color(0xFFE6815C), Color(0xFFF6B97C),
-                ),
-                start = Offset(0f, 0f),
-                end = Offset(w * 0.85f, h),
-            )
-        )
-        // aurora glow blobs
-        drawCircle(
-            Brush.radialGradient(
-                0f to Color(0x9967E8FF), 0.45f to Color(0x405AC8FF), 1f to Color(0x005AC8FF),
-            ),
-            radius = w * 0.75f,
-            center = Offset(w * 0.12f, h * 0.18f),
+            radius = w * 0.78f,
+            center = Offset(w * 0.10f, h * 0.14f),
         )
         drawCircle(
             Brush.radialGradient(
-                0f to Color(0x88C7A6FF), 0.5f to Color(0x30C7A6FF), 1f to Color(0x00C7A6FF),
+                0f to Color(0x99D6C4FF), 0.5f to Color(0x55B9A2FF), 1f to Color(0x00B9A2FF),
             ),
-            radius = w * 0.70f,
-            center = Offset(w * 0.88f, h * 0.32f),
+            radius = w * 0.72f,
+            center = Offset(w * 0.90f, h * 0.26f),
         )
         drawCircle(
             Brush.radialGradient(
-                0f to Color(0x99FFB584), 0.45f to Color(0x38FF9E6B), 1f to Color(0x00FF9E6B),
+                0f to Color(0x99FFD4B0), 0.45f to Color(0x55FFB88C), 1f to Color(0x00FFB88C),
             ),
-            radius = w * 0.85f,
-            center = Offset(w * 0.55f, h * 0.98f),
+            radius = w * 0.88f,
+            center = Offset(w * 0.55f, h * 1.0f),
         )
         drawCircle(
             Brush.radialGradient(
-                0f to Color(0x558FE8FF), 0.5f to Color(0x208FE8FF), 1f to Color(0x008FE8FF),
+                0f to Color(0x88B8F7DC), 0.5f to Color(0x44A6F2D2), 1f to Color(0x00A6F2D2),
             ),
-            radius = w * 0.55f,
-            center = Offset(w * 0.30f, h * 0.62f),
+            radius = w * 0.60f,
+            center = Offset(w * 0.26f, h * 0.66f),
         )
-        // flowing aurora ribbons
+        // flowing pastel ribbons
         val ribbon = Path().apply {
-            moveTo(-w * 0.1f, h * 0.34f)
-            cubicTo(w * 0.28f, h * 0.20f, w * 0.55f, h * 0.50f, w * 1.1f, h * 0.28f)
+            moveTo(-w * 0.1f, h * 0.32f)
+            cubicTo(w * 0.28f, h * 0.18f, w * 0.55f, h * 0.48f, w * 1.1f, h * 0.26f)
         }
         drawPath(
             ribbon,
             Brush.linearGradient(
-                listOf(Color(0x0040E0FF), Color(0x5540E0FF), Color(0x44C78FFF), Color(0x00FFB584)),
+                listOf(Color(0x006EE4FF), Color(0x667BD9FF), Color(0x55C6ACFF), Color(0x00FFC49A)),
             ),
-            style = Stroke(width = w * 0.10f, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+            style = Stroke(width = w * 0.11f, cap = androidx.compose.ui.graphics.StrokeCap.Round),
         )
         val ribbon2 = Path().apply {
-            moveTo(-w * 0.05f, h * 0.56f)
-            cubicTo(w * 0.35f, h * 0.72f, w * 0.62f, h * 0.36f, w * 1.08f, h * 0.60f)
+            moveTo(-w * 0.05f, h * 0.58f)
+            cubicTo(w * 0.35f, h * 0.74f, w * 0.62f, h * 0.36f, w * 1.08f, h * 0.62f)
         }
         drawPath(
             ribbon2,
             Brush.linearGradient(
-                listOf(Color(0x00C78FFF), Color(0x36C78FFF), Color(0x3AFFB584), Color(0x00FF8F7A)),
+                listOf(Color(0x00C6ACFF), Color(0x4DC6ACFF), Color(0x4DFFC49A), Color(0x00FFA98A)),
             ),
-            style = Stroke(width = w * 0.07f, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+            style = Stroke(width = w * 0.08f, cap = androidx.compose.ui.graphics.StrokeCap.Round),
         )
-        // tiny stars
-        val rnd = java.util.Random(7L)
-        for (i in 0 until 46) {
+        // tiny soft pearl sparkles
+        val rnd = java.util.Random(11L)
+        for (i in 0 until 34) {
             val x = rnd.nextFloat() * w
-            val y = rnd.nextFloat() * h * 0.62f
-            val r = (0.7f + rnd.nextFloat() * 1.5f) * (w / 1080f).coerceIn(0.25f, 3f)
-            drawCircle(Color(0x66FFFFFF), radius = r.coerceAtLeast(0.35f), center = Offset(x, y))
+            val y = rnd.nextFloat() * h * 0.72f
+            val r = (0.8f + rnd.nextFloat() * 1.6f) * (w / 1080f).coerceIn(0.25f, 3f)
+            drawCircle(Color(0x99FFFFFF), radius = r.coerceAtLeast(0.4f), center = Offset(x, y))
+        }
+    } else {
+        // 明亮晴空沙丘（默认）—— morning sky + sunlit warm ivory-gold desert dunes
+        drawRect(
+            Brush.verticalGradient(
+                0f to Color(0xFFA9DBFF),
+                0.20f to Color(0xFFCBE9FF),
+                0.42f to Color(0xFFE8F5FF),
+                0.60f to Color(0xFFFFF8E8),
+                0.76f to Color(0xFFFFF0D2),
+                1f to Color(0xFFFFE6B8),
+            )
+        )
+        // warm morning sun glow
+        drawCircle(
+            Brush.radialGradient(
+                0f to Color(0xCCFFF9E3),
+                0.35f to Color(0x88FFE7B0),
+                1f to Color(0x00FFE7B0),
+            ),
+            radius = w * 0.62f,
+            center = Offset(w * 0.80f, h * 0.16f),
+        )
+        // soft cool air glow on the left
+        drawCircle(
+            Brush.radialGradient(
+                0f to Color(0x66FFFFFF), 0.5f to Color(0x33FFFFFF), 1f to Color(0x00FFFFFF),
+            ),
+            radius = w * 0.7f,
+            center = Offset(w * 0.12f, h * 0.42f),
+        )
+        // sunlit dune silhouettes (ivory / honey gold, never dark)
+        val d1 = Path().apply {
+            moveTo(0f, h * 0.70f)
+            cubicTo(w * 0.25f, h * 0.62f, w * 0.45f, h * 0.78f, w * 0.68f, h * 0.72f)
+            cubicTo(w * 0.82f, h * 0.68f, w * 0.93f, h * 0.74f, w, h * 0.70f)
+            lineTo(w, h); lineTo(0f, h); close()
+        }
+        drawPath(
+            d1,
+            Brush.verticalGradient(listOf(Color(0xD9FFE3A6), Color(0xD9F7C978))),
+        )
+        val d2 = Path().apply {
+            moveTo(0f, h * 0.83f)
+            cubicTo(w * 0.3f, h * 0.76f, w * 0.55f, h * 0.92f, w, h * 0.81f)
+            lineTo(w, h); lineTo(0f, h); close()
+        }
+        drawPath(
+            d2,
+            Brush.verticalGradient(listOf(Color(0xCCFFE9BE), Color(0xCCF2BC6E))),
+        )
+        // delicate cloud wisps
+        val rnd = java.util.Random(5L)
+        for (i in 0 until 9) {
+            val cx = rnd.nextFloat() * w
+            val cy = h * (0.08f + rnd.nextFloat() * 0.30f)
+            val rx = w * (0.10f + rnd.nextFloat() * 0.16f)
+            drawOval(
+                Color(0x55FFFFFF),
+                topLeft = Offset(cx - rx, cy - rx * 0.34f),
+                size = Size(rx * 2f, rx * 0.68f),
+            )
         }
     }
 }
@@ -316,11 +347,11 @@ private fun DrawScope.drawLiquidBackdrop(style: Int) {
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    shape: RoundedCornerShape = RoundedCornerShape(26.dp),
+    shape: RoundedCornerShape = RoundedCornerShape(Space.CardRadius),
     strong: Boolean = false,
     fillOverride: Color? = null,
     onClick: (() -> Unit)? = null,
-    contentPadding: PaddingValues = PaddingValues(16.dp),
+    contentPadding: PaddingValues = PaddingValues(Space.CardPad),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val backdrop = LocalBackdrop.current
@@ -353,24 +384,31 @@ fun GlassCard(
                 }
             }
         }
+        // Bright frosted-white glass tint so dark espresso text stays crisp on the sunlit backdrop.
         drawPath(
             path,
             Brush.verticalGradient(
                 listOf(
-                    fillOverride ?: if (strong) Color(0x5CFFFFFF) else Color(0x3AFFFFFF),
-                    fillOverride?.copy(alpha = (fillOverride.alpha * 0.78f).coerceIn(0f, 1f)) ?: if (strong) Color(0x30FFFFFF) else Color(0x1CFFFFFF),
-                    fillOverride?.copy(alpha = (fillOverride.alpha * 0.55f).coerceIn(0f, 1f)) ?: Color(0x12FFFFFF),
+                    fillOverride ?: if (strong) Color(0x99FFFFFF) else Color(0x78FFFFFF),
+                    fillOverride?.copy(alpha = (fillOverride.alpha * 0.86f).coerceIn(0f, 1f)) ?: if (strong) Color(0x7AFFFFFF) else Color(0x62FFFFFF),
+                    fillOverride?.copy(alpha = (fillOverride.alpha * 0.72f).coerceIn(0f, 1f)) ?: if (strong) Color(0x66FFFFFF) else Color(0x52FFFFFF),
                 )
             )
         )
-        // top specular rim + faint bottom bounce
+        // soft cool drop shadow under card for airy depth
+        drawPath(
+            path,
+            Color(0x14203048),
+            style = Stroke(width = borderPx * 2.2f),
+        )
+        // top specular rim + delicate bounce
         drawPath(
             path,
             Brush.verticalGradient(
-                0f to Color(0xD9FFFFFF),
-                0.18f to Color(0x66FFFFFF),
-                0.55f to Color(0x26FFFFFF),
-                1f to Color(0x4DFFFFFF),
+                0f to Color(0xFFFFFFFF),
+                0.18f to Color(0xB8FFFFFF),
+                0.55f to Color(0x66FFFFFF),
+                1f to Color(0xB3FFFFFF),
             ),
             style = Stroke(width = borderPx),
         )
@@ -385,7 +423,7 @@ fun GlassCard(
                     )
                 )
             }
-            drawPath(gloss, Color(0x73FFFFFF))
+            drawPath(gloss, Color(0xCCFFFFFF))
         }
     }
     Column(modifier = base.padding(contentPadding), content = content)
@@ -401,12 +439,13 @@ fun GlassButton(
     enabled: Boolean = true,
     height: Dp = 44.dp,
     leading: String? = null,
+    dense: Boolean = false,
 ) {
     val shape = RoundedCornerShape(50)
     val bgBrush = when {
-        danger -> Brush.verticalGradient(listOf(Color(0x66FF6B8B), Color(0x33FF6B8B)))
-        primary -> Brush.verticalGradient(listOf(Color(0xFF8FE9FF), Color(0xFF6FA8FF), Color(0xFFB18CFF)))
-        else -> Brush.verticalGradient(listOf(Color(0x42FFFFFF), Color(0x1EFFFFFF)))
+        danger -> Brush.verticalGradient(listOf(Color(0xFFFDE4E8), Color(0xFFF9CBD4)))
+        primary -> Brush.verticalGradient(listOf(Color(0xFFBFEFFF), Color(0xFF8FC4FF), Color(0xFFC3B0FF)))
+        else -> Brush.verticalGradient(listOf(Color(0xB8FFFFFF), Color(0x8CFFFFFF)))
     }
     Box(
         modifier = modifier
@@ -416,21 +455,21 @@ fun GlassButton(
             .background(bgBrush)
             .border(
                 1.dp,
-                if (primary && !danger) Color(0xAAFFFFFF) else if (danger) Color(0x66FFB3C2) else Color(0x52FFFFFF),
+                if (primary && !danger) Color(0xF2FFFFFF) else if (danger) Color(0x80D1435B) else Color(0xD9FFFFFF),
                 shape,
             )
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = if (dense) 8.dp else 16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             if (leading != null) {
-                Text(leading, fontSize = 14.sp, color = if (primary && !danger) Color(0xFF10203C) else P.Ink)
-                Spacer(Modifier.width(5.dp))
+                Text(leading, fontSize = if (dense) 12.sp else 14.sp, color = if (primary && !danger) Color(0xFF102A4C) else if (danger) P.Danger else P.Ink, maxLines = 1)
+                Spacer(Modifier.width(if (dense) 3.dp else 5.dp))
             }
             Text(
                 text = text,
-                style = T.Button.copy(color = if (primary && !danger) Color(0xFF12223E) else if (danger) Color(0xFFFFC9D3) else P.Ink),
+                style = T.Button.copy(fontSize = if (dense) 12.sp else 13.5.sp, color = if (primary && !danger) Color(0xFF102A4C) else if (danger) P.Danger else P.Ink),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -453,13 +492,13 @@ fun SoftButton(
             .height(height)
             .alpha(if (enabled) 1f else 0.4f)
             .clip(shape)
-            .background(Color(0x2BFFFFFF))
-            .border(0.9.dp, Color(0x47FFFFFF), shape)
+            .background(Color(0x99FFFFFF))
+            .border(0.9.dp, Color(0xCCFFFFFF), shape)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = tint, maxLines = 1)
+        Text(text, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -475,8 +514,8 @@ fun PillChip(
     Box(
         modifier = modifier
             .clip(shape)
-            .background(if (selected) tint.copy(alpha = 0.28f) else Color(0x1FFFFFFF))
-            .border(1.dp, if (selected) tint.copy(alpha = 0.85f) else Color(0x40FFFFFF), shape)
+            .background(if (selected) tint.copy(alpha = 0.22f) else Color(0x80FFFFFF))
+            .border(1.dp, if (selected) tint.copy(alpha = 0.85f) else Color(0x99FFFFFF), shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
@@ -485,8 +524,9 @@ fun PillChip(
             text = text,
             fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) Color.White else P.InkDim,
+            color = if (selected) tint else P.InkDim,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -523,8 +563,8 @@ fun GlassTextField(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(shape)
-                    .background(Color(0x24FFFFFF))
-                    .border(1.dp, Color(0x40FFFFFF), shape)
+                    .background(Color(0x80FFFFFF))
+                    .border(1.dp, Color(0xB3FFFFFF), shape)
                     .padding(horizontal = 12.dp, vertical = 11.dp),
                 verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
             ) {
@@ -554,7 +594,7 @@ fun GlassDialog(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x7A0A0718))
+            .background(Color(0x59101A2E))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
             .padding(horizontal = 20.dp),
         contentAlignment = Alignment.Center,
@@ -565,8 +605,8 @@ fun GlassDialog(
                 indication = null,
                 onClick = { },
             ),
-            shape = RoundedCornerShape(28.dp),
-            fillOverride = Color(0xF01E183C),
+            shape = RoundedCornerShape(Space.CardRadius),
+            fillOverride = Color(0xF7FFFDF8),
             contentPadding = PaddingValues(20.dp),
             content = content,
         )

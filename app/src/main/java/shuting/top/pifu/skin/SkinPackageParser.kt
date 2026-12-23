@@ -1,6 +1,7 @@
 package shuting.top.pifu.skin
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -15,6 +16,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.util.Locale
 import java.util.zip.ZipInputStream
+import kotlin.math.roundToInt
 
 /** Real ZIP inspection of IME skin packages ( .bds / .ssf / .zip ). */
 object SkinPackageParser {
@@ -65,8 +67,11 @@ object SkinPackageParser {
         return parseFile(out, fileName)
     }
 
+    private const val THUMB_MAX_EDGE = 200
+
     fun parseFile(file: File, fileName: String): SkinPackageInfo {
         val entries = ArrayList<SkinEntry>()
+        val thumbnails = LinkedHashMap<String, Bitmap>()
         var infoMap: Map<String, String> = emptyMap()
         var infoHasBom = false
         var total = 0L
@@ -103,6 +108,13 @@ object SkinPackageParser {
                                 role = classifyRole(name), ext = ext,
                             )
                         )
+                        // v0.1.2: real decoded thumbnail (bounded inSampleSize → zero OOM) for
+                        // every .png entry, demo.png included; kept in memory for the frosted gallery.
+                        if (ext == "png" && w > 0 && h > 0) {
+                            runCatching { decodeThumbnail(bytes, w, h) }.getOrNull()?.let { th ->
+                                thumbnails[name] = th
+                            }
+                        }
                     }
                     ext in CONFIG_EXTS -> {
                         if (base == "info.txt") {
@@ -154,7 +166,33 @@ object SkinPackageParser {
             infoMap = infoMap,
             infoHasBom = infoHasBom,
             totalBytes = total,
+            thumbnails = thumbnails,
         )
+    }
+
+    /** Decode a memory-safe ARGB_8888 thumbnail (max edge ≈ 200–260px, alpha preserved). */
+    private fun decodeThumbnail(bytes: ByteArray, w: Int, h: Int): Bitmap? {
+        val maxEdge = maxOf(w, h).coerceAtLeast(1)
+        var sample = 1
+        while (maxEdge / (sample * 2) >= THUMB_MAX_EDGE) sample *= 2
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+        val dm = maxOf(decoded.width, decoded.height)
+        val cap = (THUMB_MAX_EDGE * 1.3f).toInt()
+        if (dm > cap) {
+            val scale = cap.toFloat() / dm
+            val tw = (decoded.width * scale).roundToInt().coerceAtLeast(1)
+            val th = (decoded.height * scale).roundToInt().coerceAtLeast(1)
+            val scaled = runCatching { Bitmap.createScaledBitmap(decoded, tw, th, true) }.getOrNull()
+            if (scaled != null && scaled !== decoded) {
+                decoded.recycle()
+                return scaled
+            }
+        }
+        return decoded
     }
 
     private fun readEntry(zis: ZipInputStream): ByteArray {

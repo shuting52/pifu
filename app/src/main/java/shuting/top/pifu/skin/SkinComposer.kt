@@ -50,6 +50,7 @@ object SkinComposer {
         sounds: Map<SoundRole, PcmClip>,
         outputDir: File,
         outputName: String,
+        keycapPreset: KeycapPreset? = null,
     ): ComposeResult {
         val files = SkinPackageParser.readAllEntries(File(base.cachePath))
         val meta = base.entries.associateBy { it.path }
@@ -60,7 +61,11 @@ object SkinComposer {
         var skippedImages = 0
 
         if (concept26 == null && concept9 == null) {
-            notes.add("没有已确认的预览图，底包图片按原样复制（未替换）。")
+            if (keycapPreset != null) {
+                notes.add("没有已确认的 AI 预览图：已按内置键帽预设「${keycapPreset.name}」本地渲染全部图片（离线，无需登录 Muse）。")
+            } else {
+                notes.add("没有已确认的预览图，底包图片按原样复制（未替换）。")
+            }
         }
 
         for ((rawPath, bytes) in files) {
@@ -84,7 +89,8 @@ object SkinComposer {
                         src = if (wide) (concept26 ?: concept9) else (concept9 ?: concept26)
                         srcLabel = if (wide) "26键概念图" else "9键概念图"
                     }
-                    if (src == null) {
+                    val usePreset = src == null && keycapPreset != null
+                    if (src == null && !usePreset) {
                         notes.add("跳过 $path：没有可用概念图")
                         skippedImages += 1
                     } else {
@@ -96,7 +102,11 @@ object SkinComposer {
                             val w = if ((info?.width ?: 0) > 0) info!!.width else original.width
                             val h = if ((info?.height ?: 0) > 0) info!!.height else original.height
                             val after = try {
-                                renderReplacement(original, src, role, w, h)
+                                if (src != null) {
+                                    renderReplacement(original, src, role, w, h)
+                                } else {
+                                    renderPresetReplacement(original, keycapPreset!!, role, w, h)
+                                }
                             } catch (_: Throwable) { null }
                             if (after == null) {
                                 notes.add("跳过 $path：合成失败")
@@ -106,7 +116,8 @@ object SkinComposer {
                                 records.add(
                                     ReplaceRecord(
                                         path = path, width = w, height = h, role = role,
-                                        before = thumb(original), after = thumb(after), sourceLabel = srcLabel,
+                                        before = thumb(original), after = thumb(after),
+                                        sourceLabel = if (src != null) srcLabel else "内置键帽 · ${keycapPreset?.name}",
                                     )
                                 )
                                 after.recycle()
@@ -170,6 +181,30 @@ object SkinComposer {
             skippedImages = skippedImages,
             notes = notes,
         )
+    }
+
+    /**
+     * v0.1.2 offline path: draw a real keycap / backdrop from the built-in preset's
+     * color + bevel + shading parameters at the asset's exact w×h, then keep the
+     * original asset's alpha silhouette (transparent corners stay transparent).
+     */
+    private fun renderPresetReplacement(original: Bitmap, preset: KeycapPreset, role: ImageRole, w: Int, h: Int): Bitmap {
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val label = when (role) {
+            ImageRole.KEYCAP, ImageRole.KEYCAP_PRESSED -> "A"
+            else -> null
+        }
+        val drawn = KeycapPresets.renderForRole(preset, role, w, h, label)
+        val canvas = Canvas(out)
+        canvas.drawBitmap(drawn, 0f, 0f, null)
+        drawn.recycle()
+        if (role != ImageRole.BACKGROUND && role != ImageRole.PREVIEW) {
+            val mask = Paint()
+            mask.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+            mask.isAntiAlias = true
+            canvas.drawBitmap(original, null, Rect(0, 0, w, h), mask)
+        }
+        return out
     }
 
     /** Cover-crop the generated concept to w×h, mask by the original alpha when appropriate. */

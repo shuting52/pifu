@@ -24,5 +24,5 @@ bash scripts/sign-release.sh \
 发新版本前请：把 `app/build.gradle.kts` 的 `versionCode` 加 1、`versionName` 更新，并更新 `version.json`（`sha256` 可填构建产物 SHA-256，更新器会校验）。
 
 ## App 内更新地址
-默认：`https://github.com/shuting52/ime-skin-maker/releases/latest/download/version.json`
+默认：`https://github.com/shuting52/pifu/releases/latest/download/version.json`
 可在 App「设置 → 版本与更新 → 自定义更新地址」改成任意镜像。

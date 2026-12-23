@@ -60,11 +60,12 @@ fun WorkshopTab(
     val ctx = LocalContext.current
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(start = Space.OuterH, end = Space.OuterH, top = 6.dp, bottom = Space.BottomPad),
+        verticalArrangement = Arrangement.spacedBy(Space.CardGap),
     ) {
         item { WorkshopHero(vm) }
         item { StepOneCard(vm, onPickReferences, onPickBase) }
+        item { KeycapPresetCard(vm) }
         vm.basePackage?.let { base ->
             item { StepTwoCard(vm) }
         }
@@ -80,9 +81,8 @@ private fun WorkshopHero(vm: AppViewModel) {
     val acc = vm.activeAccount()
     GlassCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
         strong = true,
-        contentPadding = PaddingValues(18.dp),
+        contentPadding = PaddingValues(Space.CardPad),
         onClick = { vm.accountSheetOpen = true },
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -98,7 +98,7 @@ private fun WorkshopHero(vm: AppViewModel) {
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("皮肤制作工作流", style = T.CardTitle.copy(fontSize = 16.sp))
+                Text("皮肤制作工作流", style = T.CardTitle)
                 Text(
                     "参考图 + 皮肤底包 → Muse Image 2 预览 → 1:1 写回底包 → 音效 → 直接应用输入法",
                     style = T.Caption, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -128,7 +128,7 @@ private fun WorkshopHero(vm: AppViewModel) {
 
 @Composable
 private fun StepOneCard(vm: AppViewModel, onPickReferences: () -> Unit, onPickBase: () -> Unit) {
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
         StepHeader(1, "参考图与底包", "可多选效果图 + 选一个输入法皮肤底包（.bds / .ssf / .zip）")
         Spacer(Modifier.height(12.dp))
         if (vm.referenceImages.isNotEmpty()) {
@@ -201,7 +201,7 @@ private fun StepOneCard(vm: AppViewModel, onPickReferences: () -> Unit, onPickBa
 @Composable
 private fun StepTwoCard(vm: AppViewModel) {
     val base = vm.basePackage ?: return
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
         StepHeader(2, "真实解析底包", base.fileName)
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -259,6 +259,8 @@ private fun StepTwoCard(vm: AppViewModel) {
                 }
             }
         }
+        // v0.1.2: real decoded PNG thumbnails (demo.png large + every .png in the package)
+        PngGallerySection(vm, base)
     }
 }
 
@@ -288,7 +290,7 @@ private fun roleTint(role: shuting.top.pifu.model.ImageRole): Color = when (role
 
 @Composable
 private fun StylePresetCard(vm: AppViewModel) {
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
         Text("风格预设", style = T.CardTitle)
         Text("视觉提示词与音效风格会一起切换；也可以在下面单独改提示词。", style = T.Caption)
         Spacer(Modifier.height(10.dp))
@@ -322,7 +324,7 @@ private fun StylePresetCard(vm: AppViewModel) {
 @Composable
 private fun StepThreeCard(vm: AppViewModel, onOpenAccountSheet: () -> Unit) {
     val ctx = LocalContext.current
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
         StepHeader(3, "生成预览图", "默认使用已登录的 Muse 账号会话直接调用 muse-image-2.0（Muse Image 2）")
         Spacer(Modifier.height(10.dp))
 
@@ -371,23 +373,37 @@ private fun StepThreeCard(vm: AppViewModel, onOpenAccountSheet: () -> Unit) {
         }
         Spacer(Modifier.height(10.dp))
         val busy = vm.generatingConceptId != null
+        // v0.1.2: one tap generates BOTH 26-key and 9-key previews in one flow.
+        GlassButton(
+            text = if (busy) "正在生成 26+9 预览…" else "一键生成 26+9 预览",
+            onClick = { vm.generateAllConcepts() },
+            modifier = Modifier.fillMaxWidth(),
+            primary = true,
+            enabled = !busy,
+            height = 46.dp,
+        )
+        Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             GlassButton(
-                text = if (vm.generatingConceptId == "26") "正在生成 26 键…" else "生成 26 键预览图",
+                text = if (vm.generatingConceptId == "26") "正在生成 26 键…" else "只生成 26 键",
                 onClick = { vm.generateConcept("26") },
                 modifier = Modifier.weight(1f),
-                primary = true,
                 enabled = !busy,
-                height = 42.dp,
+                height = 40.dp,
             )
             GlassButton(
-                text = if (vm.generatingConceptId == "9") "正在生成 9 键…" else "生成 9 键预览图",
+                text = if (vm.generatingConceptId == "9") "正在生成 9 键…" else "只生成 9 键",
                 onClick = { vm.generateConcept("9") },
                 modifier = Modifier.weight(1f),
-                primary = true,
                 enabled = !busy,
-                height = 42.dp,
+                height = 40.dp,
             )
+        }
+        Spacer(Modifier.height(8.dp))
+        // Individual status chips for 26 / 9
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            ConceptStatusChip("26 键", vm.conceptPhase["26"], vm.concepts.any { it.id == "26" }, Modifier.weight(1f))
+            ConceptStatusChip("9 键", vm.conceptPhase["9"], vm.concepts.any { it.id == "9" }, Modifier.weight(1f))
         }
         if (busy) {
             Spacer(Modifier.height(8.dp))
@@ -401,15 +417,15 @@ private fun StepThreeCard(vm: AppViewModel, onOpenAccountSheet: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             NoticeBanner(it, tone = 3)
         }
-        if (vm.concepts.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            vm.concepts.forEach { concept ->
-                ConceptCard(vm, concept)
-                Spacer(Modifier.height(10.dp))
-            }
-        } else if (!busy) {
+        Spacer(Modifier.height(12.dp))
+        // Side-by-side preview cards (26-key | 9-key) once ready, each with its own confirm / regenerate.
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            ConceptSlot(vm, "26", Modifier.weight(1f))
+            ConceptSlot(vm, "9", Modifier.weight(1f))
+        }
+        if (vm.concepts.isEmpty() && !busy) {
             Spacer(Modifier.height(8.dp))
-            Text("生成的预览图会显示在这里：确认后就会 1:1 写进底包的每个 PNG。", style = T.Caption)
+            Text("生成的 26 键 / 9 键预览图会并排显示在这里：确认后（或选一个内置键帽预设）就会 1:1 写进底包的每个 PNG。", style = T.Caption)
         }
         Spacer(Modifier.height(4.dp))
         Text(
@@ -420,54 +436,123 @@ private fun StepThreeCard(vm: AppViewModel, onOpenAccountSheet: () -> Unit) {
 }
 
 @Composable
-private fun ConceptCard(vm: AppViewModel, concept: PreviewConcept) {
+private fun ConceptStatusChip(label: String, phase: String?, hasImage: Boolean, modifier: Modifier = Modifier) {
+    val (text, tint) = when (phase) {
+        "queued" -> "排队中" to P.Gold
+        "generating" -> "生成中…" to P.Aqua
+        "error" -> (if (hasImage) "重生成失败" else "生成失败") to P.Danger
+        "done" -> "已生成" to P.Success
+        else -> (if (hasImage) "已生成" else "待生成") to P.InkFaint
+    }
+    val bg = tint.copy(alpha = 0.14f)
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(bg)
+            .border(0.8.dp, tint.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Dot(tint, 6.dp)
+        Spacer(Modifier.width(5.dp))
+        Text("$label · $text", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = tint, maxLines = 1)
+    }
+}
+
+@Composable
+private fun ConceptSlot(vm: AppViewModel, id: String, modifier: Modifier = Modifier) {
+    val concept: PreviewConcept? = vm.concepts.firstOrNull { it.id == id }
+    val phase = vm.conceptPhase[id]
+    val isBusy = vm.generatingConceptId != null
+    val title = if (id == "26") "26 键概念图" else "9 键概念图"
+    val subtitle = if (id == "26") "全键盘 · 背景/宽幅" else "九宫格 · 按键/方形"
     Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color(0x1EFFFFFF))
-            .border(1.dp, if (concept.confirmed) P.Success.copy(alpha = 0.6f) else Color(0x40FFFFFF), RoundedCornerShape(20.dp))
-            .padding(10.dp),
+        modifier = modifier
+            .clip(RoundedCornerShape(Space.InnerRadius))
+            .background(Color(0x8CFFFFFF))
+            .border(
+                width = if (concept?.confirmed == true) 1.5.dp else 1.dp,
+                color = if (concept?.confirmed == true) P.Success.copy(alpha = 0.7f) else Color(0xCCFFFFFF),
+                shape = RoundedCornerShape(Space.InnerRadius),
+            )
+            .padding(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(concept.title, style = T.CardTitle)
-                Text(concept.subtitle, style = T.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = T.CardTitle.copy(fontSize = 13.sp), modifier = Modifier.weight(1f), maxLines = 1)
+            if (concept?.confirmed == true) {
+                PillBadge("已确认", tint = P.Success, bg = P.Success.copy(alpha = 0.16f))
             }
-            if (concept.confirmed) PillBadge("已确认", tint = P.Success, bg = P.Success.copy(alpha = 0.16f))
         }
-        Spacer(Modifier.height(8.dp))
+        Text(subtitle, style = T.Tiny, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(6.dp))
         Box(
             Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 10f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0x22000000)),
+                .aspectRatio(4f / 3f)
+                .clip(RoundedCornerShape(Space.InnerRadius))
+                .background(Color(0x1F1E2430)),
+            contentAlignment = Alignment.Center,
         ) {
-            Image(
-                bitmap = concept.bitmap.asImageBitmap(),
-                contentDescription = concept.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f),
-            )
+            if (concept != null) {
+                Image(
+                    bitmap = concept.bitmap.asImageBitmap(),
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f),
+                )
+            } else {
+                Text(
+                    when (phase) {
+                        "queued" -> "排队中…"
+                        "generating" -> "生成中…"
+                        "error" -> "生成失败"
+                        else -> "待生成"
+                    },
+                    style = T.Caption.copy(fontWeight = FontWeight.Medium),
+                )
+            }
         }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            concept?.source?.ifBlank { "已生成" } ?: "尚未生成",
+            style = T.Tiny.copy(fontSize = 9.5.sp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         Spacer(Modifier.height(6.dp))
-        Text(concept.source, style = T.Tiny, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        if (concept != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                GlassButton(
+                    text = if (concept.confirmed) "取消" else "确认",
+                    onClick = { vm.confirmConcept(concept.id) },
+                    modifier = Modifier.weight(1f),
+                    primary = !concept.confirmed,
+                    height = 34.dp,
+                    dense = true,
+                )
+                GlassButton(
+                    text = if (vm.generatingConceptId == id) "…" else "重新生成",
+                    onClick = { vm.generateConcept(id) },
+                    modifier = Modifier.weight(1f),
+                    enabled = !isBusy,
+                    height = 34.dp,
+                    dense = true,
+                )
+            }
+        } else {
             GlassButton(
-                text = if (concept.confirmed) "取消确认" else "确认",
-                onClick = { vm.confirmConcept(concept.id) },
-                modifier = Modifier.weight(1f),
-                primary = !concept.confirmed,
-                height = 38.dp,
-            )
-            GlassButton(
-                text = "重新生成",
-                onClick = { vm.generateConcept(concept.id) },
-                modifier = Modifier.weight(1f),
-                enabled = vm.generatingConceptId == null,
-                height = 38.dp,
+                text = when {
+                    vm.generatingConceptId == id -> "生成中…"
+                    phase == "queued" -> "排队中…"
+                    else -> "生成"
+                },
+                onClick = { vm.generateConcept(id) },
+                modifier = Modifier.fillMaxWidth(),
+                primary = phase == null || phase == "error",
+                enabled = !isBusy,
+                height = 34.dp,
+                dense = true,
             )
         }
     }
@@ -475,7 +560,7 @@ private fun ConceptCard(vm: AppViewModel, concept: PreviewConcept) {
 
 @Composable
 private fun StepFourCard(vm: AppViewModel, onGoExport: () -> Unit) {
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
         StepHeader(4, "确认后 1:1 写回底包", "把确认的预览图按每个 PNG 的原始像素尺寸重绘，并写入音效 / 更新 Info.txt")
         Spacer(Modifier.height(10.dp))
         Text("新皮肤名称（写入 Info.txt 的 Name=）", style = T.Caption)
@@ -487,13 +572,16 @@ private fun StepFourCard(vm: AppViewModel, onGoExport: () -> Unit) {
             singleLine = true,
         )
         Spacer(Modifier.height(10.dp))
-        val canCompose = vm.basePackage != null && vm.concepts.any { it.confirmed } && !vm.composing
+        val confirmedCount = vm.concepts.count { it.confirmed }
+        val preset = vm.keycapPreset
+        val canCompose = vm.basePackage != null && (confirmedCount > 0 || preset != null) && !vm.composing
         GlassButton(
             text = when {
                 vm.composing -> "正在合成并打包…"
                 vm.basePackage == null -> "请先在第 1 步选择底包"
-                vm.concepts.none { it.confirmed } -> "请先确认至少一张预览图"
-                else -> "1:1 写入底包（${vm.concepts.count { it.confirmed }} 张预览图 + 音效）"
+                confirmedCount > 0 -> "1:1 写入底包（$confirmedCount 张预览图）"
+                preset != null -> "离线写入底包（${preset.name}）"
+                else -> "请先确认预览图，或选一个内置键帽"
             },
             onClick = { vm.composeBase() },
             modifier = Modifier.fillMaxWidth(),

@@ -40,8 +40,8 @@ import shuting.top.pifu.net.AppUpdater
 fun SettingsTab(vm: AppViewModel) {
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(start = Space.OuterH, end = Space.OuterH, top = 6.dp, bottom = Space.BottomPad),
+        verticalArrangement = Arrangement.spacedBy(Space.CardGap),
     ) {
         item { MuseAccountCard(vm) }
         item { ModelCard(vm) }
@@ -56,7 +56,7 @@ fun SettingsTab(vm: AppViewModel) {
 @Composable
 private fun MuseAccountCard(vm: AppViewModel) {
     val acc = vm.activeAccount()
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Muse 账号（主通道）", style = T.CardTitle)
@@ -107,14 +107,14 @@ private fun MuseAccountCard(vm: AppViewModel) {
 
 @Composable
 private fun ModelCard(vm: AppViewModel) {
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
         Text("生图模型", style = T.CardTitle)
         Text("默认严格使用 muse-image-2.0（Muse Image 2）；muse-image-1.0 仅作为可选备用。", style = T.Caption)
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             MuseImageModel.entries.forEach { model ->
                 PillChip(
-                    text = "${model.label}\n${model.id}",
+                    text = model.label,
                     selected = vm.imageModel == model,
                     onClick = { vm.selectImageModel(model) },
                     modifier = Modifier.weight(1f),
@@ -122,6 +122,8 @@ private fun ModelCard(vm: AppViewModel) {
                 )
             }
         }
+        Spacer(Modifier.height(8.dp))
+        Text("当前模型 ID：${vm.imageModel.id}", style = T.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -132,7 +134,7 @@ private fun ApiKeyCard(vm: AppViewModel) {
     var key by remember { mutableStateOf(vm.apiKey) }
     var base by remember { mutableStateOf(vm.apiBaseUrl) }
     var model by remember { mutableStateOf(vm.apiModel) }
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("API Key 备用通道（可选）", style = T.CardTitle)
@@ -181,13 +183,13 @@ private fun ApiKeyCard(vm: AppViewModel) {
 
 @Composable
 private fun BackdropCard(vm: AppViewModel) {
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
         Text("外观", style = T.CardTitle)
-        Text("LiquidGlass 液态玻璃主题 · 背景可切换（玻璃卡片实时采样经软件磨砂模糊的极光 / 沙丘背景，所有安卓版本一致，不依赖 RenderEffect）。", style = T.Caption)
+        Text("LiquidGlass 明亮液态玻璃主题 · 背景可切换（两种都是明亮透彻的浅色背景，深色文字更易读；玻璃卡片采样软件磨砂模糊背景，所有安卓版本一致）。", style = T.Caption)
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            PillChip("极光渐层", selected = vm.backdrop == 0, onClick = { vm.chooseBackdrop(0) }, modifier = Modifier.weight(1f), tint = P.Aqua)
-            PillChip("暖沙丘", selected = vm.backdrop == 1, onClick = { vm.chooseBackdrop(1) }, modifier = Modifier.weight(1f), tint = P.Peach)
+            PillChip("明亮晴空沙丘", selected = vm.backdrop == 0, onClick = { vm.chooseBackdrop(0) }, modifier = Modifier.weight(1f), tint = P.Aqua)
+            PillChip("柔光极光（浅彩）", selected = vm.backdrop == 1, onClick = { vm.chooseBackdrop(1) }, modifier = Modifier.weight(1f), tint = P.Violet)
         }
     }
 }
@@ -197,7 +199,7 @@ private fun UpdateCard(vm: AppViewModel) {
     val ctx = LocalContext.current
     var urlText by remember { mutableStateOf(vm.updateUrl) }
     var editingUrl by remember { mutableStateOf(false) }
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
         Text("版本与更新", style = T.CardTitle)
         Spacer(Modifier.height(8.dp))
         KeyValueRow("当前版本", "v${vm.currentVersionName}（versionCode ${vm.currentVersionCode}）")
@@ -298,7 +300,7 @@ private fun NotesBlock(label: String, lines: List<String>, tint: Color) {
 private fun SigningCard(vm: AppViewModel) {
     val ctx = LocalContext.current
     val fingerprint = remember { AppUpdater.certSha256(ctx) }
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
         Text("签名统一 · 覆盖升级", style = T.CardTitle)
         Text("本 App 的所有版本都使用同一张永久发布证书（RSA 4096）签名，因此新版本可以直接覆盖安装、无需先卸载；内置更新器也靠它校验升级。", style = T.Caption)
         Spacer(Modifier.height(8.dp))

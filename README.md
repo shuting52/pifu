@@ -46,5 +46,5 @@ bash scripts/sign-release.sh app/build/outputs/apk/release/app-release.apk build
 - JDK 17
 
 ## 仓库
-- 目标远程：`https://github.com/shuting52/ime-skin-maker.git`（需先由用户在 GitHub 创建空仓库后再 push）
+- 目标远程：`https://github.com/shuting52/pifu.git`
 - `signing.env`、`*.jks`、`*.env`、`local.properties` 已在 `.gitignore`。

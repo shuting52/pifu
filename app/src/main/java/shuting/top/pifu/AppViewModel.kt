@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import shuting.top.pifu.model.AccountDiagnostic
+import shuting.top.pifu.model.BaseThumbView
 import shuting.top.pifu.model.ComposeResult
 import shuting.top.pifu.model.ExportRecord
 import shuting.top.pifu.model.MuseAccount
@@ -45,6 +46,8 @@ import shuting.top.pifu.platform.ImeApplier
 import shuting.top.pifu.platform.NativeMuseAuthActivity
 import shuting.top.pifu.platform.SettingsStore
 import shuting.top.pifu.skin.AudioFormatException
+import shuting.top.pifu.skin.KeycapPreset
+import shuting.top.pifu.skin.KeycapPresets
 import shuting.top.pifu.skin.SkinComposer
 import shuting.top.pifu.skin.SkinPackageParser
 import shuting.top.pifu.skin.SoundStudio
@@ -211,6 +214,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var imageModelId by mutableStateOf(SettingsStore.getImageModel(ctx))
     var updateUrl by mutableStateOf(SettingsStore.getUpdateUrl(ctx))
     var stylePresetId by mutableStateOf(SettingsStore.getStylePreset(ctx))
+    var keycapPresetId by mutableStateOf(SettingsStore.getKeycapPreset(ctx))
+
+    val keycapPreset: KeycapPreset?
+        get() = KeycapPresets.byId(keycapPresetId)
+
+    /** Selecting a built-in keycap preset pre-fills its tailored muse-image-2.0 prompt + syncs sound. */
+    fun selectKeycapPreset(preset: KeycapPreset) {
+        val same = keycapPresetId == preset.id
+        keycapPresetId = if (same) "" else preset.id
+        SettingsStore.setKeycapPreset(ctx, keycapPresetId)
+        if (same) {
+            showToast("已取消内置键帽「${preset.name}」")
+            return
+        }
+        stylePrompt = preset.stylePrompt
+        SettingsStore.setStylePrompt(ctx, stylePrompt)
+        val soundPreset = SoundPreset.entries.firstOrNull { it.id == preset.soundPresetId } ?: SoundPreset.LIQUID_GLASS
+        stylePresetId = soundPreset.id
+        SettingsStore.setStylePreset(ctx, soundPreset.id)
+        for (role in SoundRole.entries) {
+            soundSlots[role] = SoundSlotState(role, SoundChoice.Preset(soundPreset), null, null)
+        }
+        composeResult = null
+        composeRecords = emptyList()
+        showToast("已选内置键帽：${preset.name}（提示词已填入 · 离线也能写入底包）")
+    }
 
     val imageModel: MuseImageModel
         get() = MuseImageModel.entries.firstOrNull { it.id == imageModelId } ?: MuseImageModel.IMAGE_2
@@ -253,6 +282,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var composeTargetKey by mutableStateOf("")
     var parsedExpanded by mutableStateOf(false)
     var replaceListExpanded by mutableStateOf(false)
+    var lightbox by mutableStateOf<BaseThumbView?>(null)
+
+    fun openLightbox(entry: shuting.top.pifu.model.SkinEntry) {
+        val bmp = basePackage?.thumbnails?.get(entry.path) ?: return
+        lightbox = BaseThumbView(entry.path, entry.width, entry.height, entry.sizeBytes, bmp)
+    }
+
+    fun closeLightbox() { lightbox = null }
 
     fun addReferenceImages(uris: List<Uri>) {
         if (uris.isEmpty()) return
@@ -331,6 +368,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         baseError = null
         composeResult = null
         composeRecords = emptyList()
+        lightbox = null
     }
 
     fun updateStylePrompt(v: String) {
@@ -360,64 +398,130 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         showToast("已切换风格：${preset.label}（音效同步）")
     }
 
+    /** v0.1.2: per-concept status chip: "queued" | "generating" | "done" | "error". */
+    val conceptPhase = mutableStateMapOf<String, String>()
+    private val genQueue = ArrayDeque<String>()
+    private var cancelRequested = false
+
+    /** One tap: generate BOTH the 26-key and 9-key preview concepts in one sequential flow. */
+    fun generateAllConcepts() {
+        if (generatingConceptId != null) {
+            showToast("正在生成中，请稍候…")
+            return
+        }
+        startGeneration(listOf("26", "9"))
+    }
+
     fun generateConcept(id: String) {
         if (generatingConceptId != null) {
             showToast("正在生成中，请稍候…")
             return
         }
+        startGeneration(listOf(id))
+    }
+
+    private fun startGeneration(ids: List<String>) {
         genError = null
-        val concept26 = id == "26"
-        val prompt = MuseClient.buildConceptPrompt(concept26, stylePrompt.ifBlank { MuseClient.buildStylePrompt(stylePresetId) }, referenceImages.size, imageModel)
         val account = activeAccount()
         val useWeb = account != null && account.cookies.isNotBlank()
         if (!useWeb && apiKey.isBlank()) {
             genError = "还没有可用的生成通道：请到「设置 → Muse 账号」登录 Muse 账号（推荐，走账号会话），或在「设置 → API Key 备用通道」填写 API Key。"
+            ids.forEach { conceptPhase[it] = "error" }
+            return
+        }
+        cancelRequested = false
+        genQueue.clear()
+        genQueue.addAll(ids)
+        conceptPhase.clear()
+        ids.forEach { conceptPhase[it] = "queued" }
+        startNextGeneration()
+    }
+
+    private fun startNextGeneration() {
+        val id = genQueue.removeFirstOrNull()
+        if (id == null) {
+            generatingConceptId = null
+            genStatus = ""
+            return
+        }
+        val concept26 = id == "26"
+        val label = if (concept26) "26 键" else "9 键"
+        val prompt = MuseClient.buildConceptPrompt(concept26, stylePrompt.ifBlank { MuseClient.buildStylePrompt(stylePresetId) }, referenceImages.size, imageModel)
+        val account = activeAccount()
+        val useWeb = account != null && account.cookies.isNotBlank()
+        if (!useWeb && apiKey.isBlank()) {
+            conceptPhase[id] = "error"
+            genError = "还没有可用的生成通道：请先登录 Muse 账号，或在设置里填写 API Key。"
+            startNextGeneration()
             return
         }
         generatingConceptId = id
-        genStatus = if (useWeb) "正在通过 Muse 账号会话调用 ${imageModel.id}…" else "正在通过 Meta API 调用 ${imageModel.id}…"
+        conceptPhase[id] = "generating"
+        genStatus = if (useWeb) "正在生成 $label 预览图（Muse 账号会话 · ${imageModel.id}）…" else "正在生成 $label 预览图（Meta API · ${imageModel.id}）…"
         val size = if (concept26) "1536x1024" else "1024x1024"
 
-        fun onBitmap(bmp: Bitmap, source: String) {
-            val title = if (concept26) "26 键概念图" else "9 键概念图"
-            val subtitle = if (concept26) "全键盘布局 · 用于背景/宽幅素材" else "九宫格布局 · 用于按键/方形素材"
-            val existingIdx = concepts.indexOfFirst { it.id == id }
-            val concept = PreviewConcept(
-                id = id, title = title, subtitle = subtitle, prompt = prompt, size = size,
-                bitmap = bmp, confirmed = false, source = source,
-            )
-            if (existingIdx >= 0) concepts[existingIdx] = concept else concepts.add(concept)
-            // invalidate a previous compose result: new image not written yet
-            composeResult = null
-            composeRecords = emptyList()
+        fun finishWith(result: Result<Pair<Bitmap, String>>, promptForConcept: String) {
             generatingConceptId = null
-            genStatus = ""
-            showToast("$title 生成完成，请点「确认」")
+            val cancelled = cancelRequested || (result.exceptionOrNull()?.message?.contains("已取消") == true)
+            result.onSuccess { (bmp, source) ->
+                val title = if (concept26) "26 键概念图" else "9 键概念图"
+                val subtitle = if (concept26) "全键盘布局 · 用于背景/宽幅素材" else "九宫格布局 · 用于按键/方形素材"
+                val existingIdx = concepts.indexOfFirst { it.id == id }
+                val concept = PreviewConcept(
+                    id = id, title = title, subtitle = subtitle, prompt = promptForConcept, size = size,
+                    bitmap = bmp, confirmed = false, source = source,
+                )
+                if (existingIdx >= 0) concepts[existingIdx] = concept else concepts.add(concept)
+                composeResult = null
+                composeRecords = emptyList()
+                conceptPhase[id] = "done"
+                showToast(if (genQueue.isNotEmpty() && !cancelled) "$title 生成完成，继续生成下一张…" else "$title 生成完成，请点「确认」")
+            }.onFailure { err ->
+                if (cancelled) {
+                    conceptPhase.remove(id)
+                } else {
+                    conceptPhase[id] = "error"
+                    genError = "${if (concept26) "26 键" else "9 键"}预览图生成失败：${err.message ?: "未知错误"}"
+                }
+            }
+            if (!cancelled && genQueue.isNotEmpty()) {
+                genStatus = "正在准备下一张预览图…"
+                viewModelScope.launch {
+                    kotlinx.coroutines.delay(700)
+                    if (generatingConceptId == null && genQueue.isNotEmpty() && !cancelRequested) startNextGeneration()
+                }
+            } else {
+                genStatus = ""
+                if (cancelled) {
+                    genQueue.clear()
+                    conceptPhase.entries.filter { it.value == "queued" }.forEach { conceptPhase.remove(it.key) }
+                }
+            }
         }
 
         if (useWeb) {
             val acc = account!!
             MuseWebGenerator.prepare(ctx)
             MuseWebGenerator.generate(acc.cookies, prompt, imageModel) { result ->
-                result.onSuccess { bmp -> onBitmap(bmp, "Muse 账号会话 · ${acc.email.ifBlank { "待读取邮箱" }} · ${imageModel.id}") }
-                    .onFailure { err ->
-                        generatingConceptId = null
-                        genStatus = ""
-                        genError = "Muse 网页会话生成失败：${err.message ?: "未知错误"}"
-                    }
+                val mapped = result.map { bmp ->
+                    bmp to "Muse 账号会话 · ${acc.email.ifBlank { "待读取邮箱" }} · ${imageModel.id}"
+                }.recoverCatching { e ->
+                    // surface the real VM layer's error prefix only for non-cancel failures
+                    throw Exception(if (e.message?.contains("已取消") == true) e.message else "Muse 网页会话生成失败：${e.message ?: "未知错误"}")
+                }
+                finishWith(mapped, prompt)
             }
         } else {
             viewModelScope.launch {
-                try {
+                val res: Result<Pair<Bitmap, String>> = try {
                     val cfg = MuseApiConfig(apiKey, apiBaseUrl, if (apiModel.isBlank()) imageModel.id else apiModel)
                     val cfgUse = cfg.copy(model = imageModel.id)
-                    val res = withContext(Dispatchers.IO) { MuseClient.generateWithApiKey(cfgUse, prompt, size) }
-                    onBitmap(res.bitmap, "Meta API 备用通道 · ${imageModel.id}")
+                    val r = withContext(Dispatchers.IO) { MuseClient.generateWithApiKey(cfgUse, prompt, size) }
+                    Result.success(r.bitmap to "Meta API 备用通道 · ${imageModel.id}")
                 } catch (e: Exception) {
-                    generatingConceptId = null
-                    genStatus = ""
-                    genError = "API 通道生成失败：${e.message ?: e.javaClass.simpleName}"
+                    Result.failure(Exception("API 通道生成失败：${e.message ?: e.javaClass.simpleName}"))
                 }
+                finishWith(res, prompt)
             }
         }
     }
@@ -425,10 +529,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var genStatus by mutableStateOf("")
 
     fun cancelGeneration() {
-        if (generatingConceptId != null) {
+        if (generatingConceptId != null || genQueue.isNotEmpty()) {
+            cancelRequested = true
+            genQueue.clear()
             MuseWebGenerator.cancel()
             generatingConceptId = null
             genStatus = ""
+            conceptPhase.entries.filter { it.value == "queued" || it.value == "generating" }.forEach { conceptPhase.remove(it.key) }
             showToast("已取消生成")
         }
     }
@@ -447,8 +554,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun composeBase() {
         val base = basePackage ?: run { composeError = "请先在第 1 步选择皮肤底包"; return }
         val confirmed = concepts.filter { it.confirmed }
-        if (confirmed.isEmpty()) {
-            composeError = "请先在生成的预览图上点「确认」，再写入底包"
+        val preset = keycapPreset
+        if (confirmed.isEmpty() && preset == null) {
+            composeError = "请先在生成的预览图上点「确认」，或在上方选择一个内置键帽预设（可离线写入），再写入底包"
             return
         }
         if (composing) return
@@ -460,7 +568,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val c9 = confirmed.firstOrNull { it.id == "9" }?.bitmap
         val sounds = SoundRole.entries.associateWith { role -> clipOf(role) }
         val stamp = SimpleDateFormat("yyMMdd-HHmm", Locale.US).format(Date())
-        val baseName = "ShutingPifu-${stylePresetId.take(12)}-$stamp"
+        val presetTag = if (confirmed.isEmpty() && preset != null) "Builtin-${preset.id}" else stylePresetId.take(12)
+        val baseName = "ShutingPifu-$presetTag-$stamp"
         val outName = SkinComposer.sanitizeAscii(baseName, target.ext)
         viewModelScope.launch {
             try {
@@ -473,6 +582,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         sounds = sounds,
                         outputDir = File(ctx.cacheDir, "skinmaker/out"),
                         outputName = outName,
+                        keycapPreset = preset,
                     )
                 }
                 val extraNotes = ArrayList<String>(result.notes)

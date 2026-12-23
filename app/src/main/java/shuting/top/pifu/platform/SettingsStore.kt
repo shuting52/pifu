@@ -28,11 +28,12 @@ object SettingsStore {
     private const val K_STYLE_PROMPT = "style_prompt"
     private const val K_STYLE_PRESET = "style_preset"
     private const val K_IMAGE_MODEL = "image_model"
+    private const val K_KEYCAP_PRESET = "keycap_preset"
     private const val K_ACTIVE_ACCOUNT = "active_account_id"
 
     const val DEFAULT_BASE_URL = "https://api.meta.ai/v1"
     const val DEFAULT_UPDATE_URL =
-        "https://github.com/shuting52/ime-skin-maker/releases/latest/download/version.json"
+        "https://github.com/shuting52/pifu/releases/latest/download/version.json"
 
     @Volatile private var secure: SharedPreferences? = null
     @Volatile private var secureBroken: Boolean = false
@@ -203,6 +204,11 @@ object SettingsStore {
             .ifBlank { "LiquidGlass" }
     fun setStylePreset(ctx: Context, v: String) =
         plainWrite(ctx) { it.edit().putString(K_STYLE_PRESET, v).apply() }
+
+    fun getKeycapPreset(ctx: Context): String =
+        plainRead(ctx, "") { it.getString(K_KEYCAP_PRESET, "").orEmpty() }
+    fun setKeycapPreset(ctx: Context, v: String) =
+        plainWrite(ctx) { it.edit().putString(K_KEYCAP_PRESET, v.trim()).apply() }
 
     fun getActiveAccountId(ctx: Context): String =
         plainRead(ctx, "") { it.getString(K_ACTIVE_ACCOUNT, "").orEmpty() }
