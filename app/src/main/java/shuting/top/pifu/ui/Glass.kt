@@ -133,7 +133,9 @@ private fun Modifier.drawBackdropLayers(sharp: GraphicsLayer, blur: GraphicsLaye
             blur.record(density = scope, layoutDirection = scope.layoutDirection, size = intSize) {
                 scope.drawContent()
             }
-            if (Build.VERSION.SDK_INT >= 31) runCatching { setBlur(blur, 38f) }
+            if (Build.VERSION.SDK_INT >= 31 && blur.renderEffect == null) {
+                runCatching { setBlur(blur, 38f) }
+            }
         }
         drawLayer(sharp)
     }
