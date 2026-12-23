@@ -12,6 +12,7 @@ if [ -f "$ROOT/signing.env" ]; then
   . "$ROOT/signing.env"
   set +a
 fi
+if [ -n "${JAVA_HOME:-}" ]; then export PATH="$JAVA_HOME/bin:$PATH"; fi
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 BT="$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1)"
 if [ -z "$BT" ]; then echo "Android build-tools not found (ANDROID_HOME=$SDK)" >&2; exit 1; fi
