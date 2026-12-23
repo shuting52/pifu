@@ -67,22 +67,34 @@ import kotlin.concurrent.thread
  *    · autocomplete=one-time-code、inputmode=numeric、type=password、type=email，
  *      以及 name/id/placeholder 含 code / otp / verify / pin / 验证码 / 邮箱 / email 的输入框；
  *    · 可见按钮/文字含 Verify / Resend / Send code / Sign in / Log in / Continue with /
- *      验证 / 重新发送 / 获取验证码 / 登录 / 注册 / 6-digit / 6 位；
+ *      验证 / 重新发送 / 获取验证码 / 登录 / 注册 / 6-digit / 6 位 / 查收邮箱；
  *    只要存在任意一项 → authPending=true，永不自动完成。
- *  - 自动返回必须同时满足「严格正向登录证明」：
- *    ① MuseHttp.probeSession() 返回 HTTP 200 且是真实已登录用户记录（有效 email，或
- *       id/userId + authenticated 标记；匿名 {} / null / guest 会话不算）；
- *    ② JS 探针确认页面上没有任何登录 / 验证码输入 UI。
- *  - 手动「我已登录，返回」同样只认真实 probeSession()；未真正登录时诚实提示
- *    「尚未检测到登录态，请先完成验证码登录」，绝不保存假会话。
- *  - 自动返回时保存经校验的真实邮箱与 Cookie。
+ *
+ * v0.1.4 修真登录被误拦（兼容 Muse 对话主页）：
+ *  - 根因：真实 muse.ai 是 Next.js App Router 应用，/api/me 等 REST 端点返回 404/307/HTML，
+ *    v0.1.3 只认 probeSession() 的 HTTP 200 JSON 用户记录，导致已登录的对话主页被误拦。
+ *  - 保留严格的 authPending 闸门（登录 / 验证码 UI 存在时永不自动完成、永不手动保存）。
+ *  - 新增真实对话工作区识别 hasChatUi：底部输入框（textarea / contenteditable，或
+ *    placeholder/aria-label 含 消息 / Message / Ask / 输入）、消息线程 DOM
+ *    （[data-testid*=message]、[role=log]、main 内 ≥2 条对话），或 语音/麦克风按钮 + 「+」按钮。
+ *  - 自动返回条件：authPending == false 且 onMuse 且（probeSessionConfirmed 或
+ *    hasChatUi 且 muse.ai 有 Cookie）；hasChatUi 需 1.2s 稳定去抖后才会自动完成。
+ *  - 邮箱解析顺序：本次登录表单输入的邮箱（typedEmail）→ fetch spy / self.__next_f /
+ *    __NEXT_DATA__ / DOM 文本发现的邮箱 → 可选的 probeSession() 结果；都没有时保存为
+ *    「待读取邮箱」，绝不丢已输入的邮箱。
+ *  - 手动「我已登录，返回」：authPending 时提示「请先完成邮箱/验证码登录」；否则
+ *    hasChatUi / probeSessionConfirmed / 有效 Cookie 任一成立即保存并返回。
+ *  - 重新登录邮箱锁定保持：确认登录了不同邮箱时阻断保存并提示不一致；邮箱无法从 JS
+ *    状态提取但登录表单已预填 expectedEmail 时，在确认 hasChatUi 后按 expectedEmail 保存。
  *  - 悬浮按钮用 WindowInsets.statusBars ∪ displayCutout 留足顶部间距，不贴状态栏/挖孔。
  */
 class NativeMuseAuthActivity : ComponentActivity() {
     companion object {
         const val EXTRA_EXPECTED_EMAIL = "expected_email"
-        private const val API_PROBE_THROTTLE_MS = 3500L
+        private const val API_PROBE_THROTTLE_MS = 5000L
         private const val TICKER_MS = 1200L
+        /** hasChatUi must stay true this long before auto-return (guards mid-redirect flashes). */
+        private const val CHAT_UI_STABLE_MS = 1200L
     }
 
     private var webView: WebView? = null
@@ -91,7 +103,13 @@ class NativeMuseAuthActivity : ComponentActivity() {
     private val checking = AtomicBoolean(false)
 
     private var expectedEmail: String = ""
-    @Volatile private var capturedEmail: String = ""
+    /** v0.1.4: email typed into the login form's email input during this session (highest priority). */
+    @Volatile private var typedEmail: String = ""
+    /** v0.1.4: email discovered via fetch spy / self.__next_f / __NEXT_DATA__ / DOM text. */
+    @Volatile private var discoveredEmail: String = ""
+    /** v0.1.4: email from a successful strict MuseHttp.probeSession() (optional, non-blocking). */
+    @Volatile private var probeEmail: String = ""
+    @Volatile private var probeSessionConfirmed = false
     private var nextAction: String = ""
     private var pageLoaded = false
     private var prefilled = false
@@ -108,14 +126,18 @@ class NativeMuseAuthActivity : ComponentActivity() {
     /** true whenever ANY pending auth / OTP / login UI is visible on the page. */
     @Volatile private var jsAuthPending = true
     @Volatile private var jsComposer = false
+    /** v0.1.4: real logged-in Muse chat workspace DOM recognised (authPending == false). */
+    @Volatile private var jsHasChatUi = false
     private var lastApiProbeAt = 0L
+    /** Timestamp when hasChatUi continuously became true; 0 = not currently stable. */
+    private var chatUiSince = 0L
 
     private val ticker = object : Runnable {
         override fun run() {
             if (finished.get()) return
             webView?.evaluateJavascript("window.__pifuMuseProbe && window.__pifuMuseProbe()", null)
             if (!prefilled && expectedEmail.isNotBlank()) tryPrefillEmail()
-            checkNow()
+            evaluateNow()
             handler.postDelayed(this, TICKER_MS)
         }
     }
@@ -219,7 +241,13 @@ class NativeMuseAuthActivity : ComponentActivity() {
         wv.addJavascriptInterface(object {
             @JavascriptInterface
             fun onEmail(email: String) {
-                handler.post { handleEmail(email) }
+                handler.post { handleDiscoveredEmail(email) }
+            }
+
+            /** v0.1.4: value currently typed into the login form's email input. */
+            @JavascriptInterface
+            fun onTypedEmail(email: String) {
+                handler.post { handleTypedEmail(email) }
             }
 
             @JavascriptInterface
@@ -239,11 +267,22 @@ class NativeMuseAuthActivity : ComponentActivity() {
                 return false
             }
 
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                // v0.1.4: a new document invalidates the previous probe until SPY_JS reports again.
+                jsProbeSeen = false
+                jsAuthPending = true
+                jsHasChatUi = false
+                jsComposer = false
+                chatUiSince = 0L
+                pageLoaded = false
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 pageLoaded = true
                 if (view != null) view.evaluateJavascript(SPY_JS, null)
-                if (url != null && isMuseUrl(url)) handler.postDelayed({ checkNow() }, 700)
+                if (url != null && isMuseUrl(url)) handler.postDelayed({ evaluateNow() }, 700)
             }
         }
         webView = wv
@@ -288,23 +327,32 @@ class NativeMuseAuthActivity : ComponentActivity() {
         }
     }
 
-    private fun handleEmail(raw: String) {
+    private fun handleTypedEmail(raw: String) {
         val e = raw.trim()
         if (!MuseHttp.isValidUserEmail(e)) return
+        typedEmail = e
         if (expectedEmail.isNotBlank()) {
             if (e.equals(expectedEmail, ignoreCase = true)) {
-                if (capturedEmail.isBlank()) capturedEmail = e
+                mismatchActive = false
             } else {
-                warnMismatch(e)
+                warnMismatch(e, conclusive = true)
             }
-            return
         }
-        if (capturedEmail.isBlank()) capturedEmail = e
     }
 
-    private fun warnMismatch(other: String) {
+    private fun handleDiscoveredEmail(raw: String) {
+        val e = raw.trim()
+        if (!MuseHttp.isValidUserEmail(e)) return
+        if (expectedEmail.isNotBlank() && !e.equals(expectedEmail, ignoreCase = true)) {
+            warnMismatch(e, conclusive = false)
+            return
+        }
+        if (discoveredEmail.isBlank()) discoveredEmail = e
+    }
+
+    private fun warnMismatch(other: String, conclusive: Boolean = true) {
         if (expectedEmail.isNotBlank() && !other.equals(expectedEmail, ignoreCase = true)) {
-            mismatchActive = true
+            if (conclusive) mismatchActive = true
         }
         if (mismatchWarned) return
         mismatchWarned = true
@@ -328,59 +376,127 @@ class NativeMuseAuthActivity : ComponentActivity() {
         jsAuthPending = pending
         val wasComposer = jsComposer
         jsComposer = o.optBoolean("composer", false) && jsOnMuse && !pending
-        // Composer just appeared after the auth UI cleared: immediately run a strict API probe.
-        if (jsComposer && !wasComposer) checkNow()
+        val chatUi = o.optBoolean("hasChatUi", false) && jsOnMuse && !pending
+        jsHasChatUi = chatUi
+        val now = System.currentTimeMillis()
+        if (!chatUi) {
+            chatUiSince = 0L
+        } else if (chatUiSince == 0L) {
+            // Start the 1.2s stability debounce; re-evaluate once it elapses.
+            chatUiSince = now
+            handler.postDelayed({ evaluateNow() }, CHAT_UI_STABLE_MS + 80)
+        }
+        if (!pending && jsOnMuse) {
+            if (jsComposer && !wasComposer) launchApiProbe()
+            evaluateNow()
+        }
     }
 
     private fun toastNotLoggedIn() {
         Toast.makeText(this, "尚未检测到登录态，请先完成验证码登录", Toast.LENGTH_SHORT).show()
     }
 
+    private fun isAuthPendingNow(): Boolean =
+        !jsProbeSeen || jsAuthPending || jsLoginUrl || jsEmailInput || jsOtpInput || jsLoginCta
+
     private fun onManualReturn() {
+        if (finished.get()) return
+        if (isAuthPendingNow() || !jsOnMuse) {
+            Toast.makeText(this, "请先完成邮箱/验证码登录", Toast.LENGTH_SHORT).show()
+            return
+        }
         val cookie = AccountStore.snapshotCookies()
-        if (cookie.isBlank()) {
+        val allowed = jsHasChatUi || probeSessionConfirmed || cookie.isNotBlank()
+        if (!allowed || cookie.isBlank()) {
             toastNotLoggedIn()
             return
         }
-        checkNow(manual = true)
+        completeFinish()
     }
 
-    private fun checkNow(manual: Boolean = false) {
-        if (finished.get() || checking.get()) return
+    /** Main-thread periodic evaluation: launch throttled API probe, then apply auto-return rule. */
+    private fun evaluateNow() {
+        if (finished.get()) return
+        if (isAuthPendingNow() || !jsOnMuse) return
+        launchApiProbe()
+        maybeAutoFinish()
+    }
+
+    private fun launchApiProbe() {
         val cookie = AccountStore.snapshotCookies()
-        if (cookie.isBlank()) {
-            if (manual) toastNotLoggedIn()
-            return
-        }
+        if (cookie.isBlank()) return
         val now = System.currentTimeMillis()
-        if (!manual && now - lastApiProbeAt < API_PROBE_THROTTLE_MS) return
+        if (now - lastApiProbeAt < API_PROBE_THROTTLE_MS) return
+        if (!checking.compareAndSet(false, true)) return
         lastApiProbeAt = now
-        checking.set(true)
         thread(name = "pifu-muse-auth-check") {
             val probe = MuseHttp.probeSession(cookie)
+            val em = probe.email.takeIf { MuseHttp.isValidUserEmail(it) }
+                ?: MuseHttp.extractEmailDeep(probe.body)?.takeIf { MuseHttp.isValidUserEmail(it) }
+            val verified = probe.ok && em != null && MuseHttp.verifySessionBody(probe.body, em)
             handler.post {
                 checking.set(false)
                 if (finished.get()) return@post
-                val probeEmail = probe.email.takeIf { MuseHttp.isValidUserEmail(it) }
-                    ?: MuseHttp.extractEmailDeep(probe.body)?.takeIf { MuseHttp.isValidUserEmail(it) }
-                val verified = probe.ok && probeEmail != null && MuseHttp.verifySessionBody(probe.body, probeEmail)
-                // Strict positive proof: a REAL authenticated user record AND no visible login/OTP UI.
-                val pageClear = jsProbeSeen && jsOnMuse && !jsAuthPending && !jsLoginUrl && !jsEmailInput && !jsOtpInput
-                val confirmed = verified && (manual || pageClear)
-                if (!confirmed) {
-                    if (manual) toastNotLoggedIn()
-                    return@post
+                if (verified && em != null) {
+                    probeSessionConfirmed = true
+                    probeEmail = em
+                    if (expectedEmail.isNotBlank()) {
+                        if (em.equals(expectedEmail, ignoreCase = true)) {
+                            mismatchActive = false
+                            handleDiscoveredEmail(em)
+                        } else {
+                            mismatchActive = true
+                            warnMismatch(em, conclusive = true)
+                        }
+                    } else {
+                        handleDiscoveredEmail(em)
+                    }
+                    if (!isAuthPendingNow() && jsOnMuse) maybeAutoFinish()
+                } else {
+                    probeSessionConfirmed = false
                 }
-                val knownEmail = probeEmail ?: return@post
-                handleEmail(knownEmail)
-                if (expectedEmail.isNotBlank() && !knownEmail.equals(expectedEmail, ignoreCase = true)) {
-                    warnMismatch(knownEmail)
-                    return@post
-                }
-                if (mismatchActive) return@post
-                finishWithAccount(knownEmail, cookie)
             }
         }
+    }
+
+    /** Email resolution order (v0.1.4): typed login email → discovered JS state → probeSession. */
+    private fun resolveBestEmail(): String {
+        typedEmail.takeIf { MuseHttp.isValidUserEmail(it) }?.let { return it }
+        discoveredEmail.takeIf { MuseHttp.isValidUserEmail(it) }?.let { return it }
+        probeEmail.takeIf { MuseHttp.isValidUserEmail(it) }?.let { return it }
+        return ""
+    }
+
+    private fun maybeAutoFinish() {
+        if (finished.get()) return
+        if (isAuthPendingNow() || !jsOnMuse) return
+        val apiConfirmed = probeSessionConfirmed
+        val chatReady = jsHasChatUi && AccountStore.hasMuseCookies() &&
+            chatUiSince > 0L && System.currentTimeMillis() - chatUiSince >= CHAT_UI_STABLE_MS
+        if (!apiConfirmed && !chatReady) return
+        completeFinish()
+    }
+
+    private fun completeFinish() {
+        if (finished.get()) return
+        if (isAuthPendingNow() || !jsOnMuse) return
+        val cookie = AccountStore.snapshotCookies()
+        if (cookie.isBlank()) return
+        val bestEmail = resolveBestEmail()
+        if (expectedEmail.isNotBlank()) {
+            if (bestEmail.isNotBlank() && !bestEmail.equals(expectedEmail, ignoreCase = true)) {
+                mismatchActive = true
+                warnMismatch(bestEmail, conclusive = true)
+                return
+            }
+            if (mismatchActive) return
+        }
+        val emailToSave = when {
+            bestEmail.isNotBlank() -> bestEmail
+            expectedEmail.isNotBlank() && jsHasChatUi -> expectedEmail
+            else -> ""
+        }
+        finishWithAccount(emailToSave, cookie)
     }
 
     private fun finishWithAccount(email: String, cookie: String) {
@@ -491,14 +607,35 @@ class NativeMuseAuthActivity : ComponentActivity() {
             } catch(e){}
             window.__pifuMuseProbe = function(){
               try {
-                var emailInputs = document.querySelectorAll('input[type="email"], input[name*="email" i], input[id*="email" i], input[autocomplete="email"]');
-                for (var i = 0; i < emailInputs.length; i++) { var v = (emailInputs[i].value || '').trim(); if (v) report(v); }
+                var emailReInput = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+                var emailInputs = document.querySelectorAll('input[type="email"], input[name*="email" i], input[id*="email" i], input[autocomplete="email"], input[placeholder*="邮箱"], input[placeholder*="email" i], input[aria-label*="email" i]');
+                for (var i = 0; i < emailInputs.length; i++) {
+                  if (!visible(emailInputs[i])) continue;
+                  var v = (emailInputs[i].value || '').trim();
+                  if (v && emailReInput.test(v)) {
+                    try { if (window.PifuMuseAuth && window.PifuMuseAuth.onTypedEmail) window.PifuMuseAuth.onTypedEmail(v); } catch(e){}
+                  }
+                }
                 scan((document.body && document.body.innerText) ? document.body.innerText.slice(0, 20000) : '');
+                try {
+                  var nd = document.getElementById('__NEXT_DATA__');
+                  if (nd && nd.textContent) scan(nd.textContent);
+                } catch(e){}
+                try {
+                  if (window.__next_f && typeof window.__next_f.length === 'number') {
+                    for (var ni = 0; ni < window.__next_f.length && ni < 80; ni++) {
+                      var chunk = window.__next_f[ni];
+                      var cs = '';
+                      try { cs = (typeof chunk === 'string') ? chunk : JSON.stringify(chunk); } catch(e){ cs = ''; }
+                      if (cs && cs.indexOf('@') >= 0) scan(cs);
+                    }
+                  }
+                } catch(e){}
                 if (window.__pifuNextAction && window.PifuMuseAuth) window.PifuMuseAuth.onNextAction(window.__pifuNextAction);
                 fetch('/api/me', {credentials:'include', headers:{'accept':'application/json'}}).then(function(r){ return r.text(); }).then(scan).catch(function(){});
                 fetch('/api/profile', {credentials:'include', headers:{'accept':'application/json'}}).then(function(r){ return r.text(); }).then(scan).catch(function(){});
-                // ---- v0.1.3 strict logged-in state probe
-                var state = {url: location.href, host: '', path: '', onMuse: false, loginUrl: false, emailInput: false, otpInput: false, passwordInput: false, loginCta: false, authPending: true, composer: false, isLoggedIn: false};
+                // ---- v0.1.4 logged-in state probe: strict authPending gate + real chat workspace signals
+                var state = {url: location.href, host: '', path: '', onMuse: false, loginUrl: false, emailInput: false, otpInput: false, passwordInput: false, loginCta: false, authPending: true, composer: false, hasChatUi: false, isLoggedIn: false};
                 try {
                   var host = (location.hostname || '').toLowerCase();
                   state.host = host;
@@ -524,7 +661,7 @@ class NativeMuseAuthActivity : ComponentActivity() {
                     if (im === 'numeric') { state.otpInput = true; authPending = true; }
                     if (kwInput.test(meta)) { state.otpInput = true; authPending = true; }
                   }
-                  var kwBtn = /(verify|resend|send code|sign ?in|log ?in|continue with|验证|重新发送|获取验证码|登录|登入|注册|6[\s-]?digit|6\s*位)/i;
+                  var kwBtn = /(verify|resend|send code|sign ?in|log ?in|continue with|验证|重新发送|获取验证码|登录|登入|注册|6[\s-]?digit|6\s*位|查收邮箱)/i;
                   var btns = document.querySelectorAll('button, a, [role="button"], [type="submit"], label');
                   for (var bi = 0; bi < btns.length && bi < 180; bi++) {
                     var bel = btns[bi];
@@ -533,26 +670,65 @@ class NativeMuseAuthActivity : ComponentActivity() {
                     if (bt.length > 0 && bt.length < 60 && kwBtn.test(bt)) { state.loginCta = true; authPending = true; break; }
                   }
                   var bodyText = (document.body && document.body.innerText) ? document.body.innerText.slice(0, 14000) : '';
-                  if (/6[\s-]?digit|6\s*位|enter (the |your )?(6[\s-]?digit )?(verification |login |security )?code|we (just )?sent|check your (email|inbox)|verify your (email|account)|sign in to continue|log in to continue|验证码|重新发送|获取验证码/i.test(bodyText)) {
+                  if (/6[\s-]?digit|6\s*位|enter (the |your )?(6[\s-]?digit )?(verification |login |security )?code|we (just )?sent|check your (email|inbox)|verify your (email|account)|sign in to continue|log in to continue|验证码|重新发送|获取验证码|查收邮箱/i.test(bodyText)) {
                     state.otpInput = true; authPending = true;
                   }
-                  var comp = document.querySelectorAll('textarea, [contenteditable="true"], input[type="text"], input[type="search"], input:not([type])');
-                  if (!authPending) {
-                    for (var ci = 0; ci < comp.length; ci++) {
-                      var el = comp[ci];
-                      if (!onScreen(el)) continue;
-                      var tag = (el.tagName || '').toUpperCase();
-                      var isCE = el.getAttribute && el.getAttribute('contenteditable') === 'true';
-                      var ph = (el.getAttribute('placeholder') || el.getAttribute('aria-label') || el.getAttribute('data-placeholder') || '') + ' ' + (el.getAttribute('data-testid') || '');
-                      if (tag === 'TEXTAREA' || isCE || tag === 'INPUT') {
-                        if (/消息|message|ask|发送|输入|说点什么|anything/i.test(ph)) { state.composer = true; break; }
-                        if ((tag === 'TEXTAREA' || isCE)) { state.composer = true; break; }
+                  // ---- positive chat workspace signals (only when NO auth UI is pending)
+                  var compOk = false, chatThread = false;
+                  if (state.onMuse && !authPending) {
+                    var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+                    var compEls = document.querySelectorAll('textarea, [contenteditable="true"], input');
+                    for (var ci = 0; ci < compEls.length && ci < 120; ci++) {
+                      var cel = compEls[ci];
+                      if (!visible(cel)) continue;
+                      var ctag = (cel.tagName || '').toUpperCase();
+                      if (ctag === 'INPUT') {
+                        var cty = (cel.getAttribute('type') || 'text').toLowerCase();
+                        if (cty === 'hidden' || cty === 'checkbox' || cty === 'radio' || cty === 'file' || cty === 'submit' || cty === 'button') continue;
+                      }
+                      var isCE = cel.getAttribute && cel.getAttribute('contenteditable') === 'true';
+                      var cph = (cel.getAttribute('placeholder') || cel.getAttribute('aria-label') || cel.getAttribute('data-placeholder') || '') + ' ' + (cel.getAttribute('data-testid') || '');
+                      var cr = cel.getBoundingClientRect();
+                      var nearBottom = vh > 0 && cr.top >= vh * 0.35;
+                      if ((ctag === 'TEXTAREA' || isCE || ctag === 'INPUT') && /消息|message|ask|发送|输入|说点什么|anything/i.test(cph)) { compOk = true; break; }
+                      if ((ctag === 'TEXTAREA' || isCE) && nearBottom) { compOk = true; break; }
+                    }
+                    var threadEls = document.querySelectorAll('[data-testid*="message" i], [role="log"]');
+                    for (var mi = 0; mi < threadEls.length && mi < 40; mi++) {
+                      if (visible(threadEls[mi])) { chatThread = true; break; }
+                    }
+                    if (!chatThread) {
+                      var mainEl = document.querySelector('main');
+                      if (mainEl && visible(mainEl)) {
+                        var turns = mainEl.querySelectorAll('[class*="message" i], [class*="bubble" i], [data-testid*="message" i], article, [role="article"]');
+                        var turnCount = 0;
+                        for (var ti = 0; ti < turns.length && ti < 60; ti++) {
+                          var tn = turns[ti];
+                          if (!visible(tn)) continue;
+                          if (((tn.innerText || tn.textContent || '').trim()).length > 0) { turnCount++; if (turnCount >= 2) break; }
+                        }
+                        if (turnCount >= 2) chatThread = true;
                       }
                     }
+                    if (!chatThread) {
+                      var micBtn = false, plusBtn = false;
+                      var hdrBtns = document.querySelectorAll('button, [role="button"]');
+                      for (var hi = 0; hi < hdrBtns.length && hi < 240; hi++) {
+                        var hb = hdrBtns[hi];
+                        if (!visible(hb)) continue;
+                        var hLab = ((hb.getAttribute('aria-label') || '') + ' ' + (hb.getAttribute('title') || '') + ' ' + (hb.innerText || '')).trim();
+                        if (hLab.length < 60 && /voice|microphone|\bmic\b|语音|麦克风|说话|record/i.test(hLab)) micBtn = true;
+                        var hTxt = (hb.innerText || '').trim();
+                        if (hTxt === '+' || hTxt === '＋' || /^(add|plus|添加|新建|\+)$/i.test((hb.getAttribute('aria-label') || '').trim())) plusBtn = true;
+                      }
+                      if (micBtn && (plusBtn || compOk)) chatThread = true;
+                    }
                   }
+                  state.composer = compOk;
                   state.authPending = authPending;
+                  state.hasChatUi = !!state.onMuse && !authPending && (compOk || chatThread);
                   state.isLoggedIn = !!state.onMuse && !authPending;
-                } catch(e){ state.authPending = true; state.isLoggedIn = false; }
+                } catch(e){ state.authPending = true; state.isLoggedIn = false; state.hasChatUi = false; }
                 try { if (window.PifuMuseAuth && window.PifuMuseAuth.onProbeState) window.PifuMuseAuth.onProbeState(JSON.stringify(state)); } catch(e){}
               } catch(e){}
             };

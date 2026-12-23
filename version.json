@@ -1,21 +1,18 @@
 {
-  "versionCode": 4,
-  "versionName": "0.1.3",
-  "apkUrl": "https://github.com/shuting52/pifu/releases/download/v0.1.3/shuting-pifu-v0.1.3.apk",
-  "sha256": "8d6585f86912b1ecc8e5e8cf73110139192b045cee257fcced01cd423ecf3bc1",
+  "versionCode": 5,
+  "versionName": "0.1.4",
+  "apkUrl": "https://github.com/shuting52/pifu/releases/download/v0.1.4/shuting-pifu-v0.1.4.apk",
+  "sha256": "47a07b99e6a24690ae8be1deacccec4b625fa578e9b82b8411b295e50ff3c158",
   "publishedAt": "2026-12-24",
   "notes": {
-    "added": [
-      "启动时自动静默检查更新（5 分钟节流、不阻塞）：发现新版本会自动弹出 LiquidGlass 更新弹窗——「发现新版本 vX.Y.Z」+ 更新 / 修复 / 优化分组说明 + 「立即更新 / 稍后」，进度条下载 → SHA-256 校验 → 系统覆盖安装",
-      "底包 PNG 素材折叠成一张紧凑摘要卡片（demo.png 缩略图 + 「底包 PNG 素材（N 张）」+「查看全部 ›」）；点开独立全屏 LiquidGlass 弹窗：文件名搜索筛选 + 3 列全部 PNG 缩略图网格（demo.png 置顶）+ 点击任意图片进入棋盘格全屏放大"
-    ],
     "fixes": [
-      "修复登录假验证：彻底移除「有 Cookie + 非登录页 ≥6 秒」的盲猜自动完成；JS 探针识别任何待完成的验证码 / 登录界面（autocomplete=one-time-code、inputmode=numeric、password/email 输入框，以及 Verify / Resend / Send code / Sign in / Log in / Continue with / 验证码 / 重新发送 / 获取验证码 / 登录 / 注册 / 6-digit / 6 位 等可见按钮文字）时永不自动返回；只有 probeSession() 返回 HTTP 200 且携带真实已登录用户记录（有效邮箱，或 id/userId + authenticated 标记；匿名 {} / null / guest 会话不算）并且页面无登录输入框时才自动保存真实邮箱与 Cookie；手动「我已登录，返回」只认真实登录态，未检测到时如实提示「尚未检测到登录态，请先完成验证码登录」",
-      "修复试听无声：改用 AudioTrack.Builder + MODE_STATIC（缓冲字节数 = 精确 PCM 大小）、显式 USAGE_MEDIA / CONTENT_TYPE_SONIFICATION / PCM_16BIT / 44.1kHz 单声道、写入字节数校验 + setVolume(1.0f) + playState 检查，播放 durationMs + 150ms 后才停止释放；合成音效峰值 0.85 + RMS 增益软限幅更响亮；播放失败如实 toast 报错，播放中按钮显示「♪ 播放中…」"
+      "修真登录被误拦（兼容 Muse 对话主页）：v0.1.3 只认 probeSession() 返回 HTTP 200 JSON 用户记录，而真实 muse.ai 是 Next.js App Router 应用（/api/me 等返回 404/307/HTML），已登录的对话主页点「我已登录，返回」因此提示「尚未检测到登录态」。现在在保留严格登录/验证码闸门的前提下，识别真实已登录的 Muse 对话工作区（底部 消息 / Message / Ask 输入框、消息线程 DOM、语音按钮 +「+」按钮），确认后自动保存 Cookie 与邮箱并返回",
+      "严格防假验证保持不变：检测到邮箱 / 密码 / 验证码输入框，或 Verify / Resend / Send code / Sign in / Log in / 验证码 / 重新发送 / 获取验证码 / 登录 / 注册 / 6-digit / 6 位 / 查收邮箱 等登录或验证码界面时，绝不自动完成；此时手动返回会提示「请先完成邮箱/验证码登录」，绝不保存假会话"
     ],
     "improvements": [
-      "「设置 → 版本与更新」精简为一张紧凑卡片：只保留「当前版本 v0.1.3」与「检查更新」按钮（内联显示检查中 / 已是最新 / 发现新版本）；移除更新地址 URL 行、自定义更新地址按钮和说明文字",
-      "移除整个「签名统一 · 覆盖升级」卡片（签名证书 SHA-256 指纹块）；更新清单地址固定内置在 App 内，不再对外显示"
+      "邮箱识别顺序：本次登录表单输入的邮箱 → fetch 响应 / self.__next_f / __NEXT_DATA__ / 页面文本中发现的邮箱 → 可选的 probeSession() 结果；都读不到时保存为「待读取邮箱」，不会丢掉已输入的邮箱",
+      "对话主页自动返回需连续 1.2 秒保持稳定后才触发，避免跳转中途闪一下误完成",
+      "重新登录邮箱锁定保持：确认登录了其他邮箱时阻断保存并提示邮箱不一致；邮箱无法从 JS 状态提取但登录表单已预填目标邮箱时，确认进入对话主页后按目标邮箱保存"
     ]
   }
 }

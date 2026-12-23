@@ -184,6 +184,16 @@ object AccountStore {
         return jar.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
+    /** v0.1.4: true when the WebView CookieManager holds at least one cookie for https://muse.ai/. */
+    fun hasMuseCookies(): Boolean {
+        val raw = runCatching { CookieManager.getInstance().getCookie("https://muse.ai/") }.getOrNull().orEmpty()
+        if (raw.isBlank()) return false
+        return raw.split(";").any { piece ->
+            val t = piece.trim()
+            t.indexOf('=') > 0
+        }
+    }
+
     /** Write a stored account's cookie snapshot into the WebView cookie jar. */
     fun applyCookies(cookies: String) {
         val cm = CookieManager.getInstance()
