@@ -102,7 +102,7 @@ private fun PresetPacksCard(vm: AppViewModel) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 5.dp)) {
                         rowRoles.forEach { role ->
                             SoftButton(
-                                text = "▶ ${role.label}",
+                                text = if (vm.playingRole == role) "♪ 播放中…" else "▶ ${role.label}",
                                 onClick = { vm.auditionPreset(preset, role) },
                                 modifier = Modifier.weight(1f),
                                 height = 32.dp,
@@ -148,7 +148,7 @@ private fun RandomCard(vm: AppViewModel) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 5.dp)) {
                     rowRoles.forEach { role ->
                         SoftButton(
-                            text = "▶ ${role.label}",
+                            text = if (vm.playingRole == role) "♪ 播放中…" else "▶ ${role.label}",
                             onClick = { vm.auditionRole(role) },
                             modifier = Modifier.weight(1f),
                             height = 32.dp,
@@ -196,7 +196,7 @@ private fun CustomCard(vm: AppViewModel, onPickCustomSound: (SoundRole) -> Unit)
                             if (clip != null) Text(SoundStudio.formatDuration(clip), style = T.Tiny)
                         }
                     }
-                    SoftButton("试听", onClick = { vm.auditionRole(role) }, height = 30.dp)
+                    SoftButton(if (vm.playingRole == role) "♪ 播放中…" else "试听", onClick = { vm.auditionRole(role) }, height = 30.dp)
                     Spacer(Modifier.width(6.dp))
                     SoftButton("上传", onClick = { onPickCustomSound(role) }, height = 30.dp, tint = P.Aqua)
                     if (isCustom) {
@@ -240,7 +240,7 @@ private fun CurrentSlotsCard(vm: AppViewModel) {
                     Text(SoundStudio.describe(choice), style = T.Body.copy(fontSize = 12.5.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(SoundStudio.formatDuration(clip) + " · 写入 ${role.fileBase}", style = T.Tiny)
                 }
-                SoftButton("▶ 试听", onClick = { vm.auditionRole(role) }, height = 30.dp)
+                SoftButton(if (vm.playingRole == role) "♪ 播放中…" else "▶ 试听", onClick = { vm.auditionRole(role) }, height = 30.dp)
             }
         }
     }

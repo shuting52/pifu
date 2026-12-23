@@ -68,6 +68,7 @@ import shuting.top.pifu.ui.AccountDialogs
 import shuting.top.pifu.ui.AccountSheetOverlay
 import shuting.top.pifu.ui.BackdropHost
 import shuting.top.pifu.ui.BaseLightboxOverlay
+import shuting.top.pifu.ui.BasePngGalleryDialog
 import shuting.top.pifu.ui.ExportTab
 import shuting.top.pifu.ui.GlassCard
 import shuting.top.pifu.ui.P
@@ -75,6 +76,7 @@ import shuting.top.pifu.ui.PifuTheme
 import shuting.top.pifu.ui.SettingsTab
 import shuting.top.pifu.ui.SoundTab
 import shuting.top.pifu.ui.T
+import shuting.top.pifu.ui.UpdateDialogOverlay
 import shuting.top.pifu.ui.WorkshopTab
 
 class MainActivity : ComponentActivity() {
@@ -182,7 +184,11 @@ private fun AppRoot() {
     val vm: AppViewModel = viewModel()
     val ctx = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(Unit) { CrashGuard.mark("AppRoot 首帧已提交") }
+    LaunchedEffect(Unit) {
+        CrashGuard.mark("AppRoot 首帧已提交")
+        // v0.1.3: silent throttled update check on launch; auto-pops the update dialog if newer.
+        runCatching { vm.autoCheckUpdateOnLaunch() }
+    }
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) vm.onActivityResumed()
@@ -285,8 +291,14 @@ private fun AppRoot() {
         AccountSheetOverlay(vm)
         AccountDialogs(vm)
 
+        // v0.1.3: dedicated full-screen PNG gallery dialog (all base package PNG previews)
+        BasePngGalleryDialog(vm)
+
         // Real PNG thumbnail lightbox (base package parser gallery)
         BaseLightboxOverlay(vm)
+
+        // v0.1.3: auto-popup LiquidGlass update dialog
+        UpdateDialogOverlay(vm)
 
         // Off-screen WebView host for the Muse web-session generator
         val webState = MuseWebGenerator.uiState

@@ -137,11 +137,22 @@ object SoundStudio {
             }
             buf[i] = (lp * fade).toFloat()
         }
-        // normalize to 0.85 peak
+        // v0.1.3: loud, punchy normalisation — peak ~0.85 FS plus RMS makeup with a soft limiter,
+        // so short clips are clearly audible on vivo / Android 13 instead of tiny whispers.
         var peak = 0f
-        for (v in buf) if (abs(v) > peak) peak = abs(v)
-        val gain = if (peak > 1e-4f) 0.85f / peak else 1f
-        val shorts = ShortArray(n) { (buf[it] * gain * 32767f).roundToInt().coerceIn(-32768, 32767).toShort() }
+        var sumSq = 0.0
+        for (v in buf) { if (abs(v) > peak) peak = abs(v); sumSq += v.toDouble() * v.toDouble() }
+        val peakGain = if (peak > 1e-4f) 0.85f / peak else 1f
+        val rms = kotlin.math.sqrt(sumSq / n.coerceAtLeast(1)).toFloat() * peakGain
+        val makeup = if (rms > 1e-5f) (0.22f / rms).coerceIn(1f, 4f) else 1f
+        val shorts = ShortArray(n) {
+            val x = buf[it] * peakGain * makeup
+            val limited = if (abs(x) <= 0.6f) x else {
+                val sgn = if (x >= 0f) 1f else -1f
+                sgn * (0.6f + 0.35f * kotlin.math.tanh((abs(x) - 0.6f) / 0.35f))
+            }
+            (limited * 32767f).roundToInt().coerceIn(-32768, 32767).toShort()
+        }
         return PcmClip(shorts, SR, "${preset.label}·${role.label}")
     }
 
@@ -171,43 +182,81 @@ object SoundStudio {
     private val handler = Handler(Looper.getMainLooper())
     private var stopRunnable: Runnable? = null
 
-    fun play(clip: PcmClip) {
+    /**
+     * v0.1.3: robust short-clip audition.
+     *  - AudioTrack.Builder + MODE_STATIC with bufferSizeInBytes == exact PCM byte size
+     *  - explicit USAGE_MEDIA / CONTENT_TYPE_SONIFICATION / PCM_16BIT / mono / clip rate
+     *  - blocking write of little-endian PCM bytes, check written count, setVolume(1.0f), play()
+     *  - keep the track alive for durationMs + 150ms before stop + release
+     *  - returns null on success, or an honest error message (never silently swallowed)
+     */
+    fun play(clip: PcmClip): String? {
         stop()
-        if (clip.samples.isEmpty()) return
-        try {
-            val bytes = clip.samples.size * 2
-            @Suppress("DEPRECATION")
-            val t = AudioTrack(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build(),
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(clip.sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build(),
-                bytes,
-                AudioTrack.MODE_STATIC,
-                AudioTrack.getMinBufferSize(clip.sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-                    .coerceAtLeast(bytes),
-            )
-            t.write(clip.samples, 0, clip.samples.size)
+        if (clip.samples.isEmpty()) return "音效为空"
+        val pcm = ByteArray(clip.samples.size * 2)
+        var j = 0
+        for (s in clip.samples) {
+            val v = s.toInt()
+            pcm[j++] = (v and 0xFF).toByte()
+            pcm[j++] = ((v shr 8) and 0xFF).toByte()
+        }
+        val rate = if (clip.sampleRate in 8000..96000) clip.sampleRate else SR
+        return try {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(rate)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build()
+            val t = AudioTrack.Builder()
+                .setAudioAttributes(attrs)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(pcm.size)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .setSessionId(android.media.AudioManager.AUDIO_SESSION_ID_GENERATE)
+                .build()
+            if (t.state != AudioTrack.STATE_INITIALIZED) {
+                val st = t.state
+                runCatching { t.release() }
+                return "AudioTrack 初始化失败（state=$st）"
+            }
+            val written = t.write(pcm, 0, pcm.size)
+            if (written < pcm.size) {
+                runCatching { t.release() }
+                return "音频写入不完整（$written/${pcm.size} 字节）"
+            }
+            runCatching { t.setVolume(1.0f) }
             t.play()
+            if (t.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                val ps = t.playState
+                runCatching { t.release() }
+                return "AudioTrack 播放启动失败（playState=$ps）"
+            }
             track = t
+            val aliveMs = clip.durationMs.coerceAtLeast(60L) + 150L
             val r = Runnable {
-                runCatching { t.stop(); t.release() }
+                runCatching { t.stop() }
+                runCatching { t.release() }
                 if (track === t) track = null
             }
             stopRunnable = r
-            handler.postDelayed(r, clip.durationMs + 180)
-        } catch (_: Throwable) { /* audition is best-effort */ }
+            handler.postDelayed(r, aliveMs)
+            null
+        } catch (e: Throwable) {
+            "AudioTrack 异常：${e.message ?: e.javaClass.simpleName}"
+        }
     }
 
     fun stop() {
         stopRunnable?.let { handler.removeCallbacks(it) }
         stopRunnable = null
-        track?.let { runCatching { it.stop(); it.release() } }
+        track?.let {
+            runCatching { if (it.playState == AudioTrack.PLAYSTATE_PLAYING) it.stop() }
+            runCatching { it.release() }
+        }
         track = null
     }
 

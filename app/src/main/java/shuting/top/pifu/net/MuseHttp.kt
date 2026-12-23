@@ -317,6 +317,95 @@ object MuseHttp {
         return null
     }
 
+    // ------------------------------------------------------------ v0.1.3 strict session proof
+
+    private fun nonFakeId(raw: String): Boolean {
+        val s = raw.trim().lowercase()
+        if (s.isEmpty() || s == "null" || s == "0" || s == "false" || s == "undefined" || s == "none") return false
+        if (s == "guest" || s == "anonymous" || s == "anon" || s == "guest_user" || s == "guestuser") return false
+        if (s.startsWith("guest_") || s.startsWith("guest-") || s.startsWith("anon_") || s.startsWith("anon-") || s.startsWith("anonymous")) return false
+        return true
+    }
+
+    private val AUTH_FLAG_KEYS = listOf(
+        "authenticated", "isAuthenticated", "is_authenticated",
+        "loggedIn", "isLoggedIn", "logged_in", "is_logged_in",
+    )
+
+    private fun isGuestMarker(o: JSONObject): Boolean {
+        for (k in listOf("guest", "isGuest", "is_guest", "anonymous", "isAnonymous", "is_anonymous")) {
+            if (o.has(k) && !o.isNull(k) && o.optBoolean(k, false)) return true
+        }
+        for (k in listOf("role", "type", "kind", "userType", "user_type", "accountType", "account_type")) {
+            val t = o.optString(k, "").trim().lowercase()
+            if (t == "guest" || t == "anonymous" || t == "anon") return true
+        }
+        return false
+    }
+
+    /** A single object that really looks like an authenticated user record. */
+    private fun looksLikeRealUserRecord(o: JSONObject): Boolean {
+        if (o.length() == 0 || isGuestMarker(o)) return false
+        // An explicit logged-out flag on the record itself must never count as logged in.
+        for (k in AUTH_FLAG_KEYS) {
+            if (o.has(k) && !o.isNull(k) && !o.optBoolean(k, false)) return false
+        }
+        for (k in EMAIL_KEYS) {
+            if (o.has(k) && !o.isNull(k)) {
+                val v = o.optString(k, "").trim()
+                if (isValidUserEmail(v)) return true
+            }
+        }
+        var hasId = false
+        for (k in listOf("id", "user_id", "userId", "uid")) {
+            if (o.has(k) && !o.isNull(k)) {
+                val v = o.opt(k)?.toString()?.trim().orEmpty()
+                if (nonFakeId(v)) { hasId = true; break }
+            }
+        }
+        val authFlag = AUTH_FLAG_KEYS.any { o.optBoolean(it, false) }
+        return hasId && authFlag
+    }
+
+    /**
+     * v0.1.3: strict positive authentication proof for a Muse session response.
+     * Requires a non-empty JSON object carrying a REAL user record: a valid user email,
+     * or a real id/userId paired with an authenticated flag. Anonymous `{}` / `null` /
+     * guest / logged-out payloads always return false.
+     */
+    fun verifySessionBody(raw: String?, email: String? = null): Boolean {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty() || text == "null" || text == "{}" || text == "[]") return false
+        return try {
+            val root = when {
+                text.startsWith("{") -> JSONObject(text)
+                text.startsWith("[") -> JSONArray(text).optJSONObject(0) ?: return false
+                else -> return false
+            }
+            if (root.length() == 0) return false
+            fun checkObj(o: JSONObject, depth: Int): Boolean {
+                if (depth > 3 || o.length() == 0) return false
+                if (isGuestMarker(o)) return false
+                if (looksLikeRealUserRecord(o)) return true
+                val keys = o.keys()
+                while (keys.hasNext()) {
+                    val v = o.opt(keys.next())
+                    if (v is JSONObject && checkObj(v, depth + 1)) return true
+                }
+                return false
+            }
+            if (checkObj(root, 0)) return true
+            for (k in listOf("users", "accounts", "sessions", "data")) {
+                val arr = root.optJSONArray(k) ?: continue
+                for (i in 0 until minOf(arr.length(), 8)) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    if (checkObj(o, 1)) return true
+                }
+            }
+            false
+        } catch (_: Throwable) { false }
+    }
+
     fun hasVerifiedUser(raw: String): Boolean {
         if (raw.isBlank()) return false
         return try {
@@ -357,12 +446,14 @@ object MuseHttp {
         val body: String,
         val endpoint: String,
         val error: String = "",
+        val email: String = "",
     )
 
     /**
-     * v0.1.2: real session check across /api/me, /api/auth/session and /api/profile.
-     * Any 200 OK whose JSON (or body) carries a valid user / email / session counts as logged in.
-     * Anonymous responses (e.g. NextAuth `{}`) are NOT treated as logged in.
+     * v0.1.3: strict real session check across /api/me, /api/auth/session and /api/profile.
+     * Only HTTP 200 + a REAL authenticated user record (valid email, or real id + authenticated
+     * flag) counts as logged in. Anonymous `{}` / `null` / guest sessions — such as the temporary
+     * session while the OTP screen is still pending — are NEVER treated as logged in.
      */
     fun probeSession(cookie: String): SessionProbe {
         if (cookie.isBlank()) return SessionProbe(false, 0, "", "", "没有 Cookie")
@@ -370,9 +461,9 @@ object MuseHttp {
         var last = SessionProbe(false, 0, "", endpoints.first(), "无响应")
         for (ep in endpoints) {
             val r = fetch("$ORIGIN$ep", cookieHeader = cookie, extraHeaders = mapOf("Accept" to "application/json"))
-            val email = extractEmailDeep(r.body)
-            val verified = r.status in 200..299 && (hasVerifiedUser(r.body) || (email != null && isValidUserEmail(email)))
-            if (verified) return SessionProbe(true, r.status, r.body, ep)
+            val email = extractEmailDeep(r.body)?.takeIf { isValidUserEmail(it) }
+            val verified = r.status == 200 && verifySessionBody(r.body, email)
+            if (verified) return SessionProbe(true, r.status, r.body, ep, "", email.orEmpty())
             last = SessionProbe(false, r.status, r.body, ep, r.error)
         }
         return last

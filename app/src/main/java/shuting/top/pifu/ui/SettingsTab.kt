@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import shuting.top.pifu.AppViewModel
 import shuting.top.pifu.model.MuseImageModel
-import shuting.top.pifu.net.AppUpdater
 
 @Composable
 fun SettingsTab(vm: AppViewModel) {
@@ -48,7 +47,6 @@ fun SettingsTab(vm: AppViewModel) {
         item { ApiKeyCard(vm) }
         item { BackdropCard(vm) }
         item { UpdateCard(vm) }
-        item { SigningCard(vm) }
         item { Spacer(Modifier.height(4.dp)) }
     }
 }
@@ -196,37 +194,25 @@ private fun BackdropCard(vm: AppViewModel) {
 
 @Composable
 private fun UpdateCard(vm: AppViewModel) {
-    val ctx = LocalContext.current
-    var urlText by remember { mutableStateOf(vm.updateUrl) }
-    var editingUrl by remember { mutableStateOf(false) }
+    // v0.1.3: compact 版本与更新 card only — fixed built-in update URL, no exposed repo URL,
+    // no custom URL editor, no signing fingerprint card.
     GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
         Text("版本与更新", style = T.CardTitle)
         Spacer(Modifier.height(8.dp))
-        KeyValueRow("当前版本", "v${vm.currentVersionName}（versionCode ${vm.currentVersionCode}）")
-        KeyValueRow("更新地址", vm.updateUrl)
+        KeyValueRow("当前版本", "v${vm.currentVersionName}")
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            GlassButton(
-                text = if (vm.updateChecking) "正在检查…" else "检查更新",
-                onClick = { vm.checkUpdate() },
-                modifier = Modifier.weight(1f),
-                height = 40.dp,
-                primary = true,
-                enabled = !vm.updateChecking && !vm.downloading,
-            )
-            GlassButton(
-                text = if (editingUrl) "收起地址" else "自定义更新地址",
-                onClick = { editingUrl = !editingUrl },
-                modifier = Modifier.weight(1f),
-                height = 40.dp,
-            )
-        }
-        if (editingUrl) {
-            Spacer(Modifier.height(8.dp))
-            GlassTextField(value = urlText, onValueChange = { urlText = it }, placeholder = "https://…/version.json", singleLine = false, minLines = 2)
-            Spacer(Modifier.height(6.dp))
-            GlassButton("保存更新地址", onClick = { vm.saveUpdateUrl(urlText); editingUrl = false }, modifier = Modifier.fillMaxWidth(), height = 36.dp)
-        }
+        GlassButton(
+            text = when {
+                vm.updateChecking -> "正在检查…"
+                vm.downloading -> "正在下载更新… ${vm.downloadProgress}%"
+                else -> "检查更新"
+            },
+            onClick = { vm.checkUpdate() },
+            modifier = Modifier.fillMaxWidth(),
+            height = 40.dp,
+            primary = true,
+            enabled = !vm.updateChecking && !vm.downloading,
+        )
         vm.updateMessage?.let {
             Spacer(Modifier.height(9.dp))
             NoticeBanner(it, tone = vm.updateMessageTone)
@@ -235,85 +221,5 @@ private fun UpdateCard(vm: AppViewModel) {
             Spacer(Modifier.height(9.dp))
             NoticeBanner(it, tone = 3)
         }
-        val m = vm.updateManifest
-        if (m != null && m.versionCode > vm.currentVersionCode) {
-            Spacer(Modifier.height(10.dp))
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0x1F000000))
-                    .padding(11.dp),
-            ) {
-                Text("v${m.versionName}（${m.versionCode}）更新内容${if (m.publishedAt.isNotBlank()) " · ${m.publishedAt}" else ""}", style = T.CardTitle.copy(fontSize = 13.sp))
-                if (m.notes.added.isNotEmpty()) NotesBlock("更新", m.notes.added, P.Success)
-                if (m.notes.fixes.isNotEmpty()) NotesBlock("修复", m.notes.fixes, P.Peach)
-                if (m.notes.improvements.isNotEmpty()) NotesBlock("优化", m.notes.improvements, P.Aqua)
-                Spacer(Modifier.height(8.dp))
-                if (vm.downloading) {
-                    val frac = (vm.downloadProgress / 100f).coerceIn(0f, 1f)
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(10.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(Color(0x33FFFFFF)),
-                    ) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth(frac)
-                                .height(10.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(P.Aqua),
-                        )
-                    }
-                    Spacer(Modifier.height(5.dp))
-                    Text("正在下载 APK… ${vm.downloadProgress}%", style = T.Caption)
-                } else {
-                    GlassButton(
-                        text = "下载并安装（覆盖升级，无需卸载）",
-                        onClick = { vm.downloadAndInstall() },
-                        modifier = Modifier.fillMaxWidth(),
-                        primary = true,
-                        height = 42.dp,
-                    )
-                    Spacer(Modifier.height(5.dp))
-                    Text("下载后会校验 SHA-256（若 version.json 提供）并打开系统安装器；同一永久签名，可直接覆盖升级。", style = T.Tiny)
-                }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Text("更新清单地址默认：GitHub Release 的 version.json（可在 GitHub 仓库发布新版本时一起上传）。", style = T.Tiny)
-    }
-}
-
-@Composable
-private fun NotesBlock(label: String, lines: List<String>, tint: Color) {
-    Spacer(Modifier.height(6.dp))
-    Text(label, style = T.Caption.copy(color = tint, fontWeight = FontWeight.SemiBold))
-    lines.forEach { line ->
-        Text("· $line", style = T.Body.copy(fontSize = 12.sp, color = P.InkDim))
-    }
-}
-
-@Composable
-private fun SigningCard(vm: AppViewModel) {
-    val ctx = LocalContext.current
-    val fingerprint = remember { AppUpdater.certSha256(ctx) }
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Space.CardPad)) {
-        Text("签名统一 · 覆盖升级", style = T.CardTitle)
-        Text("本 App 的所有版本都使用同一张永久发布证书（RSA 4096）签名，因此新版本可以直接覆盖安装、无需先卸载；内置更新器也靠它校验升级。", style = T.Caption)
-        Spacer(Modifier.height(8.dp))
-        Text("签名证书 SHA-256", style = T.Caption)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            fingerprint,
-            style = T.Mono.copy(fontSize = 10.5.sp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0x1F000000))
-                .padding(9.dp),
-        )
     }
 }

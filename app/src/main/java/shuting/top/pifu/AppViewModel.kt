@@ -212,7 +212,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var apiBaseUrl by mutableStateOf(SettingsStore.getBaseUrl(ctx))
     var apiModel by mutableStateOf(SettingsStore.getApiModel(ctx))
     var imageModelId by mutableStateOf(SettingsStore.getImageModel(ctx))
-    var updateUrl by mutableStateOf(SettingsStore.getUpdateUrl(ctx))
+    /** v0.1.3: fixed built-in update manifest URL (never shown in the UI). */
+    val updateUrl: String get() = SettingsStore.DEFAULT_UPDATE_URL
     var stylePresetId by mutableStateOf(SettingsStore.getStylePreset(ctx))
     var keycapPresetId by mutableStateOf(SettingsStore.getKeycapPreset(ctx))
 
@@ -259,12 +260,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         showToast("已保存 API 备用通道设置")
     }
 
-    fun saveUpdateUrl(url: String) {
-        updateUrl = url.trim().ifBlank { SettingsStore.DEFAULT_UPDATE_URL }
-        SettingsStore.setUpdateUrl(ctx, updateUrl)
-        showToast("已保存更新地址")
-    }
-
     // ------------------------------------------------------------ workshop
     val referenceImages = mutableStateListOf<ReferenceImage>()
     var basePackage by mutableStateOf<SkinPackageInfo?>(null)
@@ -283,6 +278,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var parsedExpanded by mutableStateOf(false)
     var replaceListExpanded by mutableStateOf(false)
     var lightbox by mutableStateOf<BaseThumbView?>(null)
+    /** v0.1.3: dedicated full-screen PNG gallery dialog (all base package PNG previews). */
+    var pngGalleryOpen by mutableStateOf(false)
 
     fun openLightbox(entry: shuting.top.pifu.model.SkinEntry) {
         val bmp = basePackage?.thumbnails?.get(entry.path) ?: return
@@ -369,6 +366,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         composeResult = null
         composeRecords = emptyList()
         lightbox = null
+        pngGalleryOpen = false
     }
 
     fun updateStylePrompt(v: String) {
@@ -636,20 +634,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun auditionRole(role: SoundRole) {
+        val clip = clipOf(role)
+        val err = SoundStudio.play(clip)
+        if (err != null) {
+            playingRole = null
+            showToast("试听播放失败：$err")
+            return
+        }
         playingRole = role
-        SoundStudio.play(clipOf(role))
         viewModelScope.launch {
-            kotlinx.coroutines.delay(clipOf(role).durationMs + 200)
+            kotlinx.coroutines.delay(clip.durationMs + 200)
             if (playingRole == role) playingRole = null
         }
     }
 
     fun auditionPreset(preset: SoundPreset, role: SoundRole) {
-        SoundStudio.play(SoundStudio.synthesize(preset, role))
+        val clip = SoundStudio.synthesize(preset, role)
+        val err = SoundStudio.play(clip)
+        if (err != null) {
+            playingRole = null
+            showToast("试听播放失败：$err")
+            return
+        }
+        playingRole = role
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(clip.durationMs + 200)
+            if (playingRole == role) playingRole = null
+        }
     }
 
     fun auditionChoice(choice: SoundChoice, role: SoundRole) {
-        SoundStudio.play(SoundStudio.clipFor(choice, role))
+        val clip = SoundStudio.clipFor(choice, role)
+        val err = SoundStudio.play(clip)
+        if (err != null) {
+            playingRole = null
+            showToast("试听播放失败：$err")
+        }
     }
 
     fun randomizeSounds(seedText: String) {
@@ -842,9 +862,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var downloading by mutableStateOf(false)
     var downloadProgress by mutableStateOf(0)
     var pendingInstallFile by mutableStateOf<File?>(null)
+    /** v0.1.3: auto-popup update dialog (launch auto-check or manual check found a newer version). */
+    var updateDialogOpen by mutableStateOf(false)
+    private var launchUpdateCheckStarted = false
+    private var pendingAutoUpdateAfterPermission = false
 
     val currentVersionName: String get() = BuildConfig.VERSION_NAME
     val currentVersionCode: Int get() = BuildConfig.VERSION_CODE
+
+    /** Silent, throttled launch check: pops the LiquidGlass update dialog only when a newer build exists. */
+    fun autoCheckUpdateOnLaunch() {
+        if (launchUpdateCheckStarted) return
+        launchUpdateCheckStarted = true
+        val now = System.currentTimeMillis()
+        val last = runCatching { SettingsStore.getLastUpdateCheckAt(ctx) }.getOrDefault(0L)
+        if (now - last in 0 until 5 * 60_000L) return
+        runCatching { SettingsStore.setLastUpdateCheckAt(ctx, now) }
+        viewModelScope.launch {
+            try {
+                val m = withContext(Dispatchers.IO) { AppUpdater.check(SettingsStore.DEFAULT_UPDATE_URL) }
+                if (m.versionCode > BuildConfig.VERSION_CODE) {
+                    updateManifest = m
+                    updateMessage = "发现新版本 v${m.versionName}（${m.versionCode}）"
+                    updateMessageTone = 0
+                    updateError = null
+                    updateDialogOpen = true
+                }
+            } catch (_: Exception) {
+                // Silent on launch: no network / offline must never bother the user.
+            }
+        }
+    }
 
     fun checkUpdate() {
         if (updateChecking) return
@@ -852,16 +900,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         updateError = null
         updateMessage = null
         updateManifest = null
+        runCatching { SettingsStore.setLastUpdateCheckAt(ctx, System.currentTimeMillis()) }
         viewModelScope.launch {
             try {
-                val m = AppUpdater.check(updateUrl)
+                val m = withContext(Dispatchers.IO) { AppUpdater.check(SettingsStore.DEFAULT_UPDATE_URL) }
                 updateManifest = m
                 if (m.versionCode <= BuildConfig.VERSION_CODE) {
-                    updateMessage = "已是最新版本（v$currentVersionName · ${currentVersionCode}）"
+                    updateMessage = "已是最新版本（v$currentVersionName）"
                     updateMessageTone = 1
                 } else {
-                    updateMessage = "发现新版本 v${m.versionName}（${m.versionCode}）"
+                    updateMessage = "发现新版本 v${m.versionName}"
                     updateMessageTone = 0
+                    updateDialogOpen = true
                 }
             } catch (e: Exception) {
                 updateError = e.message ?: e.javaClass.simpleName
@@ -875,8 +925,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val m = updateManifest ?: return
         if (downloading) return
         if (!AppUpdater.canInstall(ctx)) {
+            pendingAutoUpdateAfterPermission = true
             AppUpdater.openInstallPermission(ctx)
-            showToast("请先允许「安装未知应用」，返回后再点一次下载并安装")
+            showToast("请先允许「安装未知应用」，返回后将自动开始下载更新")
             return
         }
         downloading = true
@@ -901,6 +952,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun onActivityResumed() {
         runCatching { reloadAccounts() }
             .onFailure { CrashGuard.mark("onActivityResumed 异常: ${it.javaClass.simpleName}: ${it.message}") }
+        if (pendingAutoUpdateAfterPermission && updateManifest != null && !downloading && pendingInstallFile == null) {
+            if (AppUpdater.canInstall(ctx)) {
+                pendingAutoUpdateAfterPermission = false
+                downloadAndInstall()
+                return
+            }
+        }
         val f = pendingInstallFile ?: return
         if (AppUpdater.canInstall(ctx)) {
             pendingInstallFile = null

@@ -1,23 +1,21 @@
 {
-  "versionCode": 3,
-  "versionName": "0.1.2",
-  "apkUrl": "https://github.com/shuting52/pifu/releases/download/v0.1.2/shuting-pifu-v0.1.2.apk",
-  "sha256": "8859245effe7b82ad5c70714424e872983e3615b9730f100768009a92b9ce33c",
+  "versionCode": 4,
+  "versionName": "0.1.3",
+  "apkUrl": "https://github.com/shuting52/pifu/releases/download/v0.1.3/shuting-pifu-v0.1.3.apk",
+  "sha256": "8d6585f86912b1ecc8e5e8cf73110139192b045cee257fcced01cd423ecf3bc1",
   "publishedAt": "2026-12-24",
   "notes": {
     "added": [
-      "内置 5 套键帽风格预设（元气积木 / 清透水滴 / 液态银白 / 复古打字机 / 奶油布丁）：每套都有实时绘制的真实键帽缩略图，点选即自动填入对应的 muse-image-2.0 提示词，并自带颜色/倒角/高光参数，离线也能把键帽写进底包",
-      "底包真实 PNG 预览图：解析 .bds / .ssf / .zip 时真实解码每张 PNG（含 demo.png 大图 + 全部 PNG 缩略图网格，显示路径 / 像素尺寸 / 大小），点按打开棋盘格全屏查看器",
-      "工坊新增「一键生成 26+9 预览」：一次点击依次生成 26 键与 9 键预览图，各自显示状态标签、并排预览卡片，可单独确认 / 重新生成"
+      "启动时自动静默检查更新（5 分钟节流、不阻塞）：发现新版本会自动弹出 LiquidGlass 更新弹窗——「发现新版本 vX.Y.Z」+ 更新 / 修复 / 优化分组说明 + 「立即更新 / 稍后」，进度条下载 → SHA-256 校验 → 系统覆盖安装",
+      "底包 PNG 素材折叠成一张紧凑摘要卡片（demo.png 缩略图 + 「底包 PNG 素材（N 张）」+「查看全部 ›」）；点开独立全屏 LiquidGlass 弹窗：文件名搜索筛选 + 3 列全部 PNG 缩略图网格（demo.png 置顶）+ 点击任意图片进入棋盘格全屏放大"
     ],
     "fixes": [
-      "登录页已登录自动返回修复：聊天输入框出现且位于 muse.ai 非登录页，或 /api/me · /api/auth/session · /api/profile 任一返回有效会话，或登录后 Cookie 会话稳定停留即自动保存 Cookie 并静默返回；保留「我已登录，返回」兜底胶囊与严格邮箱锁定校验",
-      "登录页悬浮 × / 「我已登录，返回」按钮增加 statusBars ∪ displayCutout 安全边距，不再贴着 vivo 状态栏或挖孔"
+      "修复登录假验证：彻底移除「有 Cookie + 非登录页 ≥6 秒」的盲猜自动完成；JS 探针识别任何待完成的验证码 / 登录界面（autocomplete=one-time-code、inputmode=numeric、password/email 输入框，以及 Verify / Resend / Send code / Sign in / Log in / Continue with / 验证码 / 重新发送 / 获取验证码 / 登录 / 注册 / 6-digit / 6 位 等可见按钮文字）时永不自动返回；只有 probeSession() 返回 HTTP 200 且携带真实已登录用户记录（有效邮箱，或 id/userId + authenticated 标记；匿名 {} / null / guest 会话不算）并且页面无登录输入框时才自动保存真实邮箱与 Cookie；手动「我已登录，返回」只认真实登录态，未检测到时如实提示「尚未检测到登录态，请先完成验证码登录」",
+      "修复试听无声：改用 AudioTrack.Builder + MODE_STATIC（缓冲字节数 = 精确 PCM 大小）、显式 USAGE_MEDIA / CONTENT_TYPE_SONIFICATION / PCM_16BIT / 44.1kHz 单声道、写入字节数校验 + setVolume(1.0f) + playState 检查，播放 durationMs + 150ms 后才停止释放；合成音效峰值 0.85 + RMS 增益软限幅更响亮；播放失败如实 toast 报错，播放中按钮显示「♪ 播放中…」"
     ],
     "improvements": [
-      "LiquidGlass 背景整体提亮：默认「明亮晴空沙丘」（暖象牙金阳光沙丘 + 清晨天蓝），可选「柔光极光（浅彩）」；深炭黑文字更清晰，白磨砂玻璃卡片更通透",
-      "四个标签页与账号面板布局规范化：统一 16dp 外边距、13dp 卡片间距、22dp 卡片圆角、16dp 内边距、统一 12dp 辅助字号；底部留足 116dp 不被悬浮底栏遮挡；窄屏按钮统一省略号与等宽分栏",
-      "仓库迁移到 github.com/shuting52/pifu，更新内置更新地址与 version.json"
+      "「设置 → 版本与更新」精简为一张紧凑卡片：只保留「当前版本 v0.1.3」与「检查更新」按钮（内联显示检查中 / 已是最新 / 发现新版本）；移除更新地址 URL 行、自定义更新地址按钮和说明文字",
+      "移除整个「签名统一 · 覆盖升级」卡片（签名证书 SHA-256 指纹块）；更新清单地址固定内置在 App 内，不再对外显示"
     ]
   }
 }

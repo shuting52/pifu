@@ -259,8 +259,8 @@ private fun StepTwoCard(vm: AppViewModel) {
                 }
             }
         }
-        // v0.1.2: real decoded PNG thumbnails (demo.png large + every .png in the package)
-        PngGallerySection(vm, base)
+        // v0.1.3: collapsed into ONE compact summary card — all PNG previews live in a dedicated dialog
+        PngGallerySummaryCard(vm, base)
     }
 }
 

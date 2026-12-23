@@ -30,6 +30,7 @@ object SettingsStore {
     private const val K_IMAGE_MODEL = "image_model"
     private const val K_KEYCAP_PRESET = "keycap_preset"
     private const val K_ACTIVE_ACCOUNT = "active_account_id"
+    private const val K_LAST_UPDATE_CHECK = "last_update_check_at"
 
     const val DEFAULT_BASE_URL = "https://api.meta.ai/v1"
     const val DEFAULT_UPDATE_URL =
@@ -183,6 +184,12 @@ object SettingsStore {
             .ifBlank { DEFAULT_UPDATE_URL }
     fun setUpdateUrl(ctx: Context, v: String) =
         plainWrite(ctx) { it.edit().putString(K_UPDATE_URL, v.trim()).apply() }
+
+    /** v0.1.3: timestamp of the last update check, used to throttle the launch auto-check. */
+    fun getLastUpdateCheckAt(ctx: Context): Long =
+        plainRead(ctx, 0L) { it.getLong(K_LAST_UPDATE_CHECK, 0L) }
+    fun setLastUpdateCheckAt(ctx: Context, v: Long) =
+        plainWrite(ctx) { it.edit().putLong(K_LAST_UPDATE_CHECK, v).apply() }
 
     fun getBackdrop(ctx: Context): Int =
         plainRead(ctx, 0) { it.getInt(K_BACKDROP, 0).coerceIn(0, 1) }

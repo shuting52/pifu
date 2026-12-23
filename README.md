@@ -6,7 +6,7 @@
 
 ### 1. 工坊（制作工作流）
 1. **参考图与底包**：多选参考效果图 + 选择输入法皮肤底包（`.bds` 百度 / `.ssf` 搜狗 / `.zip` vivo 或通用）。
-2. **真实解析底包**：`ZipInputStream` 逐项扫描，列出每张 `.png` 的真实像素尺寸（`BitmapFactory.inJustDecodeBounds`）、`port/` `land/` `.til` `.ini` `.css` 配置与 `.aiff/.ogg/.wav` 音效。
+2. **真实解析底包**：`ZipInputStream` 逐项扫描，列出每张 `.png` 的真实像素尺寸（`BitmapFactory.inJustDecodeBounds`）、`port/` `land/` `.til` `.ini` `.css` 配置与 `.aiff/.ogg/.wav` 音效。底包 PNG 预览折叠为一张摘要卡片，点开独立全屏窗口查看全部缩略图（支持文件名筛选 + 棋盘格全屏放大）。
 3. **生成预览图**：默认使用已登录的 **Muse 账号会话**（登录 Cookie）驱动 `muse.ai` 生图，模型默认 **`muse-image-2.0`（Muse Image 2）**，可选 `muse-image-1.0`；生成 26 键 + 9 键概念图，支持 **确认 / 重新生成**。可在设置里填 API Key 作为备用通道（`https://api.meta.ai/v1/images/generations`，见 https://dev.meta.ai/ ）。
 4. **1:1 写回底包**：原生 `Bitmap` / `Canvas` 把确认的概念图按每张原图原始尺寸重绘（按键/图标类保留原始透明通道 `DST_IN`）；`default.css` 等配置原样保留 CRLF；更新 `Info.txt` 的 `Name=`（保留 BOM 与 CRLF）；写入 PCM 音效；用自研 `WindowsZipWriter` 重新打包（MS-DOS `create_system=0`、目录 stored、文件 deflated、纯 ASCII 输出文件名）。提供 **PNG 替换前后预览列表**。
 
@@ -29,7 +29,7 @@
 - **生图模型**：默认严格 `muse-image-2.0`，可选 `muse-image-1.0`。
 - **API Key 备用通道**（默认折叠）：加密保存 Key，可改 Base URL / 模型 ID。
 - **外观**：极光 / 暖沙丘背景；API 31+ 真实 `RenderEffect` 背景模糊，低版本/Build 自动回退半透明玻璃不崩溃。
-- **内置更新器**：检查 `version.json`、比较 `versionCode`、结构化更新说明（更新/修复/优化）、进度条下载、SHA-256 校验、`REQUEST_INSTALL_PACKAGES` 引导、`FileProvider` 覆盖安装；显示当前版本与签名证书 SHA-256。
+- **内置更新器**：App 启动时静默检查 `version.json`（节流），发现新版本自动弹出 LiquidGlass 更新弹窗（更新/修复/优化说明 + 立即更新 / 稍后），进度条下载、SHA-256 校验、`REQUEST_INSTALL_PACKAGES` 引导、`FileProvider` 覆盖安装；设置里只显示当前版本与「检查更新」。
 
 ## 签名与发版
 - 永久发布密钥库：`/workspace/.tools/ime-skin-maker-release.jks`（**不提交到 git**）。
