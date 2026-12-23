@@ -33,7 +33,7 @@
 
 ## 签名与发版
 - 永久发布密钥库：`/workspace/.tools/ime-skin-maker-release.jks`（**不提交到 git**）。
-- 详见 [docs/RELEASE.md](docs/RELEASE.md) 与 [.github/workflows/android.yml](.github/workflows/android.yml)。
+- 详见 [docs/RELEASE.md](docs/RELEASE.md) 与 [docs/android-workflow.yml](docs/android-workflow.yml)。
 - 发版命令：
 
 ```bash

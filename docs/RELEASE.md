@@ -14,6 +14,7 @@ bash scripts/sign-release.sh \
 ```
 
 ## GitHub Actions 自动构建
+- 工作流文件在 `docs/android-workflow.yml`（GitHub App 令牌没有 workflows 权限，无法直接提交到 `.github/workflows/`；需要自动构建时在 GitHub 网页新建 `.github/workflows/android.yml` 粘贴该文件即可）。
 仓库 Secrets 需要配置：
 - `SKINMAKER_KEYSTORE_BASE64`：`base64 -w0 /workspace/.tools/ime-skin-maker-release.jks`
 - `SKINMAKER_STORE_PASSWORD`
