@@ -1,0 +1,21 @@
+{
+  "versionCode": 1,
+  "versionName": "0.1.0",
+  "apkUrl": "https://github.com/shuting52/ime-skin-maker/releases/latest/download/ime-skin-maker.apk",
+  "sha256": "",
+  "publishedAt": "2026-12-24",
+  "notes": {
+    "added": [
+      "纯原生 Kotlin + Jetpack Compose LiquidGlass 液态玻璃主题（4 标签：工坊 / 音效 / 导出 / 设置）",
+      "真实 ZIP 底包解析：逐张列 PNG 像素尺寸、port/land/.til/.ini 配置与音效文件",
+      "Muse 账号网页登录 + 多账号池（真实邮箱标题、加密保存 Cookie、5 跳重定向诊断、额度用完自动唤醒）",
+      "内置 muse-image-2.0（Muse Image 2）账号会话生成 + 26键/9键预览确认/重新生成",
+      "1:1 写回底包：原尺寸重绘 PNG、保留透明通道与 default.css CRLF、更新 Info.txt、Windows ZIP 元数据",
+      "音效工作室：5 套设备端合成音效、按主题随机生成 4 音效、自定义 PCM WAV/AIFF 上传与试听",
+      "直接应用到百度/搜狗/vivo 输入法：下载目录 + 一次性 SAF 文件夹授权 + 导出历史",
+      "内置更新器：version.json 检查、进度下载、SHA-256 校验、同签名覆盖安装"
+    ],
+    "fixes": [],
+    "improvements": []
+  }
+}

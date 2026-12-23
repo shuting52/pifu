@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="pifu_cache" path="." />
+    <files-path name="pifu_files" path="." />
+    <external-files-path name="pifu_external" path="." />
+</paths>

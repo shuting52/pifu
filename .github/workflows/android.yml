@@ -1,0 +1,67 @@
+name: Android Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode permanent release keystore
+        if: ${{ secrets.SKINMAKER_KEYSTORE_BASE64 != '' }}
+        run: |
+          echo "${{ secrets.SKINMAKER_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/ime-skin-maker-release.jks"
+
+      - name: Write signing.env (from GitHub Secrets)
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/ime-skin-maker-release.jks
+          STORE_PASSWORD: ${{ secrets.SKINMAKER_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SKINMAKER_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SKINMAKER_KEY_PASSWORD }}
+        run: |
+          cat > signing.env <<CONF
+          SKINMAKER_SIGNING_KEYSTORE_PATH=$KEYSTORE_PATH
+          SKINMAKER_SIGNING_STORE_PASSWORD=$STORE_PASSWORD
+          SKINMAKER_SIGNING_KEY_ALIAS=${KEY_ALIAS:-skinsmith}
+          SKINMAKER_SIGNING_KEY_PASSWORD=${KEY_PASSWORD:-$STORE_PASSWORD}
+          CONF
+          chmod 600 signing.env
+
+      - name: Build release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+
+      - name: Zipalign + sign (v1 + v2 + v3)
+        run: |
+          mkdir -p build
+          bash scripts/sign-release.sh app/build/outputs/apk/release/app-release.apk build/ime-skin-maker.apk
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ime-skin-maker-apk
+          path: build/ime-skin-maker.apk
+
+      - name: Publish GitHub Release (tag builds)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            build/ime-skin-maker.apk
+            version.json
