@@ -768,7 +768,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return null
     }
 
-    private fun decodeThumbFile(path: String, maxEdge: Int = 168): Bitmap? {
+    private fun decodeThumbFile(path: String, maxEdge: Int = 96): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
